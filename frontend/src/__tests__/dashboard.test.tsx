@@ -131,4 +131,93 @@ describe("chat", () => {
     await tick();
     expect(mocked.sendChatMessage).toHaveBeenCalledWith("Question", undefined, []);
   });
+
+  async function ask(question: string) {
+    fireEvent.change(screen.getByLabelText("Chat query input"), { target: { value: question } });
+    fireEvent.click(screen.getByLabelText("Send query"));
+    await tick();
+  }
+
+  function reply(conversationId: string, content: string): api.Message {
+    return { id: content, conversation_id: conversationId, role: "assistant", content, citations: [], created_at: "" };
+  }
+
+  function conversation(id: string, messages: api.Message[] = []): api.Conversation {
+    return { id, user_id: "u", title: `Chat ${id}`, selected_document_ids: [], messages, created_at: "" };
+  }
+
+  it("gives the question back when the answer failed", async () => {
+    mocked.getDocumentsList.mockResolvedValue([doc("contract", "READY")]);
+    mocked.sendChatMessage.mockRejectedValue(new Error("The AI service is not available right now."));
+    await openDashboard();
+    await ask("When is it due?");
+    expect(screen.getByRole("alert")).toHaveTextContent("not available");
+    expect(screen.getByLabelText("Chat query input")).toHaveValue("When is it due?");
+    expect(screen.queryByText("When is it due?")).not.toBeInTheDocument();
+  });
+
+  it("does not show a late answer in another chat", async () => {
+    mocked.getDocumentsList.mockResolvedValue([doc("contract", "READY")]);
+    mocked.getConversationsList.mockResolvedValue([conversation("B")]);
+    mocked.getConversationDetail.mockResolvedValue(conversation("B", [reply("B", "Old answer in B")]));
+    let answer: (message: api.Message) => void;
+    mocked.sendChatMessage.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    await openDashboard();
+    await ask("Question in A");
+    fireEvent.click(screen.getByText("Chat B"));
+    await tick();
+    expect(screen.getByLabelText("Chat query input")).toBeEnabled();
+
+    await act(async () => answer(reply("A", "Late answer for A")));
+    expect(screen.getByText("Old answer in B")).toBeInTheDocument();
+    expect(screen.queryByText("Late answer for A")).not.toBeInTheDocument();
+    // The next question must go to chat B, not to A.
+    await ask("Question in B");
+    expect(mocked.sendChatMessage).toHaveBeenLastCalledWith("Question in B", "B", []);
+  });
+
+  it("shows the chat that was clicked last", async () => {
+    mocked.getConversationsList.mockResolvedValue([conversation("A"), conversation("B")]);
+    let loadA: (loaded: api.Conversation) => void;
+    mocked.getConversationDetail.mockImplementation((id) =>
+      id === "A" ? new Promise((resolve) => (loadA = resolve)) : Promise.resolve(conversation("B", [reply("B", "Text of B")]))
+    );
+    await openDashboard();
+    fireEvent.click(screen.getByText("Chat A"));
+    fireEvent.click(screen.getByText("Chat B"));
+    await tick();
+    await act(async () => loadA(conversation("A", [reply("A", "Text of A")])));
+    expect(screen.getByText("Text of B")).toBeInTheDocument();
+    expect(screen.queryByText("Text of A")).not.toBeInTheDocument();
+  });
+});
+
+describe("loading the dashboard", () => {
+  it("keeps the user signed in when the server has a problem", async () => {
+    mocked.getDocumentsList.mockRejectedValueOnce(new Error("Request failed (503)"));
+    await openDashboard();
+    expect(mocked.clearAuthToken).not.toHaveBeenCalled();
+    expect(router.push).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Retry"));
+    await tick();
+    expect(screen.getByLabelText("Chat query input")).toBeInTheDocument();
+  });
+
+  it("lets the user sign out when the server has a problem", async () => {
+    mocked.getCurrentUser.mockRejectedValue(new Error("Request failed (503)"));
+    await openDashboard();
+    fireEvent.click(screen.getByText("Sign out"));
+    expect(mocked.clearAuthToken).toHaveBeenCalled();
+    expect(router.push).toHaveBeenCalledWith("/login");
+  });
+
+  it("goes to the login page when the session has expired", async () => {
+    // apiFetch removes the token when the server answers 401.
+    mocked.getCurrentUser.mockImplementation(async () => {
+      mocked.getAuthToken.mockReturnValue(null);
+      throw new Error("expired");
+    });
+    await openDashboard();
+    expect(router.push).toHaveBeenCalledWith("/login");
+  });
 });

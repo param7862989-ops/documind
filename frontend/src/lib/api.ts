@@ -56,7 +56,10 @@ async function apiFetch<T>(
     try {
       const errJson = await res.json();
       if (errJson.detail) {
-        errorDetail = typeof errJson.detail === "string" ? errJson.detail : JSON.stringify(errJson.detail);
+        // Validation errors (422) come as a list with one message per field.
+        errorDetail = Array.isArray(errJson.detail)
+          ? errJson.detail.map((d: { msg: string }) => d.msg).join(". ")
+          : typeof errJson.detail === "string" ? errJson.detail : JSON.stringify(errJson.detail);
       }
     } catch {
       // ignore

@@ -74,6 +74,7 @@ export function ChatInput({
             ref={activeInputRef}
             type="text"
             value={inputValue}
+            maxLength={8000}
             onChange={(e) => onInputChange(e.target.value)}
             disabled={!hasDocuments || isSending}
             placeholder={
