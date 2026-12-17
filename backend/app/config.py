@@ -1,7 +1,12 @@
-import os
-from typing import List, Union
-from pydantic import AnyHttpUrl, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+import json
+from typing import Annotated, List, Union
+from pydantic import field_validator, model_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+# Fragments of the sample SECRET_KEY values in this public repository. Anyone can read those keys.
+PUBLISHED_KEY_MARKERS = (
+    "default", "change_in_production", "replace_with", "local_development", "supersecret", "ci_test",
+)
 
 
 class Settings(BaseSettings):
@@ -10,8 +15,8 @@ class Settings(BaseSettings):
     API_V1_STR: str = "/api/v1"
     ENVIRONMENT: str = "development"
     
-    # CORS
-    BACKEND_CORS_ORIGINS: List[str] = [
+    # CORS: comma-separated or a JSON list. NoDecode hands the raw text to the validator below.
+    BACKEND_CORS_ORIGINS: Annotated[List[str], NoDecode] = [
         "http://localhost:3000",
         "http://127.0.0.1:3000",
         "http://localhost:8000",
@@ -19,14 +24,14 @@ class Settings(BaseSettings):
     ]
 
     @field_validator("BACKEND_CORS_ORIGINS", mode="before")
-    def assemble_cors_origins(cls, v: Union[str, List[str]]) -> Union[List[str], str]:
-        if isinstance(v, str) and not v.startswith("["):
-            return [i.strip() for i in v.split(",")]
-        elif isinstance(v, (list, str)):
-            return v
-        raise ValueError(v)
+    def assemble_cors_origins(cls, v: Union[str, List[str]]) -> List[str]:
+        if isinstance(v, str):
+            return json.loads(v) if v.lstrip().startswith("[") else [i.strip() for i in v.split(",") if i.strip()]
+        return v
 
     RATE_LIMITING_ENABLED: bool = True
+    # Proxies between the internet and this app that append to X-Forwarded-For. 0 = reachable directly.
+    TRUSTED_PROXY_COUNT: int = 1
 
     # Security & JWT
     SECRET_KEY: str = "documind_default_super_secret_jwt_key_change_in_production_987654321"
@@ -76,54 +81,34 @@ class Settings(BaseSettings):
     SUPABASE_SERVICE_ROLE_KEY: str = ""
     SUPABASE_STORAGE_BUCKET: str = "documind-documents"
 
-    @field_validator("SECRET_KEY")
-    def validate_secret_key(cls, v: str, info) -> str:
-        # Prevent insecure default secrets in production
-        env = info.data.get("ENVIRONMENT", "development") if info.data else "development"
-        if env.lower() == "production":
-            if not v or "default" in v.lower() or "change_in_production" in v.lower() or len(v) < 32:
+    @field_validator("ENVIRONMENT")
+    def normalize_environment(cls, v: str) -> str:
+        return v.strip().lower()
+
+    @model_validator(mode="after")
+    def validate_production(self) -> "Settings":
+        """Refuses to start in production with secrets that are missing or published in this repository."""
+        if self.ENVIRONMENT != "production":
+            return self
+
+        if len(self.SECRET_KEY) < 32 or any(m in self.SECRET_KEY.lower() for m in PUBLISHED_KEY_MARKERS):
+            raise ValueError(
+                "CRITICAL SECURITY: In production ENVIRONMENT, SECRET_KEY must be set to a secure, random string at least 32 characters long."
+            )
+        providers = {self.AI_PROVIDER.lower(), self.EMBEDDING_PROVIDER.lower()}
+        for provider, key in (("gemini", "GEMINI_API_KEY"), ("openai", "OPENAI_API_KEY")):
+            if provider in providers and not getattr(self, key):
                 raise ValueError(
-                    "CRITICAL SECURITY: In production ENVIRONMENT, SECRET_KEY must be set to a secure, random string at least 32 characters long."
+                    f"CRITICAL: {key} must be configured in production when AI_PROVIDER or EMBEDDING_PROVIDER is '{provider}'."
                 )
-        return v
-
-    @field_validator("GEMINI_API_KEY")
-    def validate_gemini_api_key(cls, v: str, info) -> str:
-        env = info.data.get("ENVIRONMENT", "development") if info.data else "development"
-        ai_provider = info.data.get("AI_PROVIDER", "gemini") if info.data else "gemini"
-        emb_provider = info.data.get("EMBEDDING_PROVIDER", "gemini") if info.data else "gemini"
-        if env.lower() == "production" and (ai_provider.lower() == "gemini" or emb_provider.lower() == "gemini") and not v:
-            raise ValueError(
-                "CRITICAL: In production with Gemini configured as AI_PROVIDER or EMBEDDING_PROVIDER, GEMINI_API_KEY must be configured."
-            )
-        return v
-
-    @field_validator("OPENAI_API_KEY")
-    def validate_openai_api_key(cls, v: str, info) -> str:
-        env = info.data.get("ENVIRONMENT", "development") if info.data else "development"
-        ai_provider = info.data.get("AI_PROVIDER", "gemini") if info.data else "gemini"
-        emb_provider = info.data.get("EMBEDDING_PROVIDER", "gemini") if info.data else "gemini"
-        if env.lower() == "production" and (ai_provider.lower() == "openai" or emb_provider.lower() == "openai") and not v:
-            raise ValueError(
-                "CRITICAL: In production with OpenAI configured as AI_PROVIDER or EMBEDDING_PROVIDER, OPENAI_API_KEY must be configured."
-            )
-        return v
-
-    @field_validator("SUPABASE_SERVICE_ROLE_KEY")
-    def validate_supabase_service_key(cls, v: str, info) -> str:
-        env = info.data.get("ENVIRONMENT", "development") if info.data else "development"
-        storage_provider = info.data.get("STORAGE_PROVIDER", "local") if info.data else "local"
-        if env.lower() == "production" and storage_provider.lower() in ("supabase", "supabase_storage") and not v:
-            raise ValueError(
-                "CRITICAL: In production with Supabase Storage configured as STORAGE_PROVIDER, SUPABASE_SERVICE_ROLE_KEY must be configured."
-            )
-        return v
+        return self
 
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
         case_sensitive=True,
-        extra="ignore"
+        extra="ignore",
+        hide_input_in_errors=True,  # startup errors must not print secrets into the logs
     )
 
 

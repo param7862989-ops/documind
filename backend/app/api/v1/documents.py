@@ -3,8 +3,9 @@ import os
 import uuid
 import logging
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status, UploadFile, File, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status, BackgroundTasks
 from sqlalchemy.orm import Session
+from starlette.datastructures import UploadFile
 
 from app.config import settings
 from app.core.database import get_db
@@ -21,11 +22,29 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-@router.post("/upload", response_model=DocumentResponse, status_code=status.HTTP_202_ACCEPTED)
+# The endpoint reads the form itself: declaring `file: UploadFile` would make FastAPI save the
+# whole body to disk before checking who is calling. This keeps the API docs the same.
+UPLOAD_FORM_DOCS = {
+    "requestBody": {
+        "required": True,
+        "content": {"multipart/form-data": {"schema": {
+            "type": "object",
+            "required": ["file"],
+            "properties": {"file": {"type": "string", "format": "binary"}},
+        }}},
+    }
+}
+
+
+@router.post(
+    "/upload",
+    response_model=DocumentResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    openapi_extra=UPLOAD_FORM_DOCS,
+)
 async def upload_document(
     request: Request,
     background_tasks: BackgroundTasks,
-    file: UploadFile = File(...),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -38,20 +57,30 @@ async def upload_document(
     5. Creates document record with QUEUED status.
     6. Dispatches non-blocking background ingestion worker.
     """
-    rate_limiter.check(request, action_name="documents_upload", max_requests=30, window_seconds=60)
+    rate_limiter.check(
+        request, action_name="documents_upload", max_requests=30, window_seconds=60, user_id=current_user.id
+    )
 
     max_bytes = settings.MAX_FILE_SIZE_MB * 1024 * 1024
-    content_bytes, safe_filename, file_type, content_hash = await validate_uploaded_file(
-        file=file,
-        max_bytes=max_bytes
-    )
+    async with request.form(max_files=1) as form:
+        file = form.get("file")
+        if not isinstance(file, UploadFile):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Attach one document in the 'file' field.",
+            )
+        content_bytes, safe_filename, file_type, content_hash = await validate_uploaded_file(
+            file=file,
+            max_bytes=max_bytes
+        )
+        content_type = file.content_type or "application/octet-stream"
 
     doc_id = str(uuid.uuid4())
     storage = get_storage_service()
     storage_path = storage.save_file(
         file_obj=io.BytesIO(content_bytes),
         filename=safe_filename,
-        content_type=file.content_type or "application/octet-stream",
+        content_type=content_type,
         user_id=current_user.id,
         document_id=doc_id,
     )
@@ -68,7 +97,7 @@ async def upload_document(
         content_hash=content_hash,
         status=DocumentStatus.QUEUED,
         doc_metadata={
-            "content_type": file.content_type,
+            "content_type": content_type,
             "original_filename": safe_filename,
         },
     )

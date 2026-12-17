@@ -39,7 +39,7 @@ def get_db_url() -> str:
 
 # Dynamic database URL resolution
 db_url = get_db_url()
-config.set_main_option("sqlalchemy.url", db_url)
+config.set_main_option("sqlalchemy.url", db_url.replace("%", "%%"))  # "%" is special to configparser
 
 
 def run_migrations_offline() -> None:

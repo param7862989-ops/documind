@@ -138,17 +138,20 @@ def test_storage_service_provider_selection():
         assert isinstance(service, SupabaseStorageService)
 
     # Test s3 provider selection
-    with patch.object(settings, "STORAGE_PROVIDER", "s3"), patch.object(settings, "S3_ACCESS_KEY", "key"):
+    with patch.object(settings, "STORAGE_PROVIDER", "s3"), patch.object(settings, "S3_ACCESS_KEY", "key"), \
+         patch.object(settings, "S3_SECRET_KEY", "secret"):
         service = get_storage_service()
         assert isinstance(service, S3StorageService)
 
     # Test r2 provider selection
-    with patch.object(settings, "STORAGE_PROVIDER", "r2"), patch.object(settings, "S3_ACCESS_KEY", "key"):
+    with patch.object(settings, "STORAGE_PROVIDER", "r2"), patch.object(settings, "S3_ACCESS_KEY", "key"), \
+         patch.object(settings, "S3_SECRET_KEY", "secret"):
         service = get_storage_service()
         assert isinstance(service, S3StorageService)
 
     # Test cloudflare provider selection
-    with patch.object(settings, "STORAGE_PROVIDER", "cloudflare"), patch.object(settings, "S3_ACCESS_KEY", "key"):
+    with patch.object(settings, "STORAGE_PROVIDER", "cloudflare"), patch.object(settings, "S3_ACCESS_KEY", "key"), \
+         patch.object(settings, "S3_SECRET_KEY", "secret"):
         service = get_storage_service()
         assert isinstance(service, S3StorageService)
 

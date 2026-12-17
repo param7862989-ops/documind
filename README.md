@@ -100,6 +100,7 @@ LOG_LEVEL=INFO
 SECRET_KEY=documind_local_development_jwt_secret_key_987654321
 ACCESS_TOKEN_EXPIRE_MINUTES=1440
 RATE_LIMITING_ENABLED=true
+TRUSTED_PROXY_COUNT=1                  # 0 if the app is reachable directly
 BACKEND_CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
 
 # Database

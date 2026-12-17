@@ -73,6 +73,7 @@ Set the following environment variables in your cloud backend service (Render, R
 | `EMBEDDING_DIMENSION` | No | Vector dimension (pgvector schema) | `1536` |
 | `AI_QUOTA_PER_USER_DAILY`| No | Max AI queries/user/day | `200` |
 | `RATE_LIMITING_ENABLED` | No | Enable sliding window limits | `true` |
+| `TRUSTED_PROXY_COUNT` | No | Proxies in front of the app that append to `X-Forwarded-For`. `0` if the app is reachable directly. Too low groups users together; too high lets callers fake their address | `1` |
 
 *(Optional Alternative: To use OpenAI instead of Google Gemini, set `AI_PROVIDER=openai`, `EMBEDDING_PROVIDER=openai`, `OPENAI_API_KEY=sk-...`, `OPENAI_MODEL=gpt-4o-mini`, and `EMBEDDING_MODEL=text-embedding-3-small`).*
 

@@ -316,9 +316,17 @@ class SupabaseStorageService(BaseStorageService):
 
 
 def get_storage_service() -> BaseStorageService:
+    """
+    Returns the configured storage. Raises when it is not fully configured: falling back to local
+    disk would lose every upload on hosts that wipe the disk on redeploy.
+    """
     provider = settings.STORAGE_PROVIDER.lower()
-    if provider in ("supabase", "supabase_storage") and settings.SUPABASE_URL and settings.SUPABASE_SERVICE_ROLE_KEY:
+    if provider in ("supabase", "supabase_storage"):
         return SupabaseStorageService()
-    if provider in ("s3", "r2", "cloudflare") and settings.S3_ACCESS_KEY:
+    if provider in ("s3", "r2", "cloudflare"):
+        if not settings.S3_ACCESS_KEY or not settings.S3_SECRET_KEY:
+            raise ValueError(f"STORAGE_PROVIDER={provider} requires S3_ACCESS_KEY and S3_SECRET_KEY to be configured.")
         return S3StorageService()
-    return LocalStorageService()
+    if provider == "local":
+        return LocalStorageService()
+    raise ValueError(f"Unknown STORAGE_PROVIDER '{provider}'. Use 'local', 'supabase' or 's3'.")

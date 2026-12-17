@@ -30,7 +30,7 @@ def send_chat_message(
     current_user: User = Depends(get_current_active_user),
 ):
     # Rate limiting & AI quota guard
-    rate_limiter.check(request, action_name="chat_message", max_requests=40, window_seconds=60)
+    rate_limiter.check(request, action_name="chat_message", max_requests=40, window_seconds=60, user_id=current_user.id)
     ai_usage_service.check_user_quota(user_id=current_user.id, max_daily_operations=settings.AI_QUOTA_PER_USER_DAILY)
 
     # Validate that all requested document IDs belong to current user
@@ -212,7 +212,7 @@ def compare_documents(
     from each selected document to prevent any single document from dominating.
     Rate limited to 20 comparisons/minute per user/IP.
     """
-    rate_limiter.check(request, action_name="chat_compare", max_requests=20, window_seconds=60)
+    rate_limiter.check(request, action_name="chat_compare", max_requests=20, window_seconds=60, user_id=current_user.id)
     ai_usage_service.check_user_quota(user_id=current_user.id, max_daily_operations=settings.AI_QUOTA_PER_USER_DAILY)
 
     if len(payload.document_ids) < 2:

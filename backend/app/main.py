@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
 from app.config import settings
+from app.core.body_limit import BodySizeLimitMiddleware
 from app.core.logging_config import setup_logging, request_id_ctx
 from app.core.database import engine, Base, SessionLocal
 import app.models  # Ensure all models are registered with Base metadata
@@ -44,6 +45,9 @@ app = FastAPI(
     redoc_url=f"{settings.API_V1_STR}/redoc",
     lifespan=lifespan,
 )
+
+# Added first so it sits closest to the routes and its 413 passes through the middleware below.
+app.add_middleware(BodySizeLimitMiddleware, upload_path=f"{settings.API_V1_STR}/documents/upload")
 
 
 # Request ID and Structured Logging Middleware
