@@ -72,6 +72,7 @@ jobs:
           alembic upgrade head
           alembic downgrade base
           alembic upgrade head
+          alembic check  # fails when a model changed without a migration
 
       - name: Run Complete Backend Pytest Suite against PostgreSQL + pgvector
         env:

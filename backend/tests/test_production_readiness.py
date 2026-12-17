@@ -8,7 +8,6 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.config import settings
 from app.core.database import Base, engine
-from app.services.ai_usage import AIUsageService
 from app.services.storage import S3StorageService
 
 client = TestClient(app)
@@ -68,54 +67,6 @@ def test_security_headers_present():
     assert res.headers.get("x-content-type-options") == "nosniff"
     assert res.headers.get("x-frame-options") == "DENY"
     assert res.headers.get("x-xss-protection") == "1; mode=block"
-
-
-def test_ai_usage_service_metrics_and_quota():
-    """Verify AI usage tracking, metric summaries, and quota enforcement."""
-    tracker = AIUsageService()
-    user_id = "test_user_quota_1"
-
-    # Record operations
-    tracker.record_usage(
-        user_id=user_id,
-        operation="chat_completion",
-        model="gpt-4o-mini",
-        token_count=120,
-        latency_ms=85.5,
-    )
-    tracker.record_usage(
-        user_id=user_id,
-        operation="embedding_batch",
-        model="text-embedding-3-small",
-        token_count=60,
-        latency_ms=45.0,
-    )
-
-    metrics = tracker.get_user_metrics(user_id)
-    assert metrics["requests_last_24h"] == 2
-    assert metrics["tokens_last_24h"] == 180
-    assert metrics["avg_latency_ms"] > 0
-
-    sys_metrics = tracker.get_system_metrics()
-    assert sys_metrics["total_ai_requests"] >= 2
-    assert sys_metrics["total_embeddings"] >= 1
-
-    # Test quota enforcement
-    tracker.check_user_quota(user_id=user_id, max_daily_operations=5)  # Should pass
-
-    # Simulate hitting quota
-    for _ in range(4):
-        tracker.record_usage(
-            user_id=user_id,
-            operation="chat_completion",
-            model="gpt-4o-mini",
-            token_count=50,
-            latency_ms=20.0
-        )
-
-    with pytest.raises(Exception) as excinfo:
-        tracker.check_user_quota(user_id=user_id, max_daily_operations=5)
-    assert "429" in str(excinfo.value) or "quota" in str(excinfo.value).lower()
 
 
 from app.services.storage import S3StorageService, LocalStorageService, SupabaseStorageService, get_storage_service

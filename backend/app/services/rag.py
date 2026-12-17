@@ -148,14 +148,17 @@ class RAGService:
         query: str,
         user_id: str,
         document_ids: Optional[List[str]] = None,
-        top_k: int = 6,
+        top_k: int = settings.RAG_TOP_K,
+        query_vector: Optional[List[float]] = None,
     ) -> List[Dict[str, Any]]:
         """
         Database-level vector retrieval with hybrid keyword ranking and multi-document balance.
         When running against PostgreSQL, executes native pgvector `<=>` cosine distance in SQL.
+        Pass query_vector to search several times without embedding the query again.
         """
         t_start = time.perf_counter()
-        query_vector = self.embedding_service.get_query_embedding(query)
+        if query_vector is None:
+            query_vector = self.embedding_service.get_query_embedding(query)
         t_embed = time.perf_counter()
 
         dialect_name = db.bind.dialect.name if db.bind else "sqlite"
@@ -393,17 +396,6 @@ class RAGService:
 
         except Exception as e:
             logger.exception("LLM generation failed: %s", e)
-            if settings.ENVIRONMENT == "production":
-                raise RuntimeError(f"AI Generation Error: {e}") from e
-            if settings.AI_PROVIDER.lower() in ("fallback", "mock"):
-                # Deterministic fallback response for test runner
-                return {
-                    "answer": "The provided documents do not contain enough information to answer this question.",
-                    "citations": citations,
-                    "token_count": 0,
-                    "latency_ms": 0.0,
-                    "model": "fallback",
-                }
             raise RuntimeError(f"AI Generation Error: {e}") from e
 
 

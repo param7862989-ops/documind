@@ -43,6 +43,7 @@ class Settings(BaseSettings):
 
     # AI Provider Selection ("gemini", "openai", "fallback", "mock")
     AI_PROVIDER: str = "gemini"
+    AI_TIMEOUT_SECONDS: int = 60  # per attempt
 
     # Google Gemini Configuration
     GEMINI_API_KEY: str = ""

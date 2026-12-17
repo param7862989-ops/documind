@@ -15,6 +15,7 @@ from app.models.user import User
 from app.models.document import Document, DocumentStatus, DocumentChunk
 from app.schemas.document import DocumentResponse, DocumentChunkResponse
 from app.api.deps import get_current_active_user
+from app.services.ai_usage import ai_usage_service
 from app.services.storage import get_storage_service
 from app.services.ingestion import ingestion_pipeline
 
@@ -74,6 +75,8 @@ async def upload_document(
             max_bytes=max_bytes
         )
         content_type = file.content_type or "application/octet-stream"
+
+    ai_usage_service.reserve(db, current_user.id, "document_embedding", settings.AI_QUOTA_PER_USER_DAILY)
 
     doc_id = str(uuid.uuid4())
     storage = get_storage_service()
@@ -240,6 +243,7 @@ def retry_document_processing(
             detail="Document not found or access denied."
         )
 
+    ai_usage_service.reserve(db, current_user.id, "document_embedding", settings.AI_QUOTA_PER_USER_DAILY)
     doc.status = DocumentStatus.QUEUED
     doc.error_message = None
     db.commit()

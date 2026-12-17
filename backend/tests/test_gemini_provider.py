@@ -294,3 +294,41 @@ def test_rag_service_with_gemini_provider():
         assert len(res["citations"]) == 1
         assert res["citations"][0].document_title == "AlphaCorp_MSA"
         assert res["model"] == "gemini-2.5-flash"
+
+
+# =========================================================================
+# 5. Failure behaviour
+# =========================================================================
+
+def test_every_ai_client_has_a_timeout():
+    """A provider that stops answering must not block a worker forever."""
+    with patch("google.genai.Client") as gemini, patch("openai.OpenAI") as openai:
+        for provider in (
+            GeminiLLMProvider(api_key="valid-mock-gemini-key"),
+            OpenAILLMProvider(api_key="sk-valid-mock-openai-key"),
+        ):
+            try:
+                provider.generate_answer(system_prompt="s", user_prompt="u")
+            except RuntimeError:
+                pass  # only the client settings matter here
+        for provider in (
+            GeminiEmbeddingProvider(api_key="valid-mock-gemini-key"),
+            OpenAIEmbeddingProvider(api_key="sk-valid-mock-openai-key"),
+        ):
+            try:
+                provider.get_embeddings(["text"])
+            except Exception:
+                pass
+    assert gemini.call_count == 2 and openai.call_count == 2
+    assert all(c.kwargs["http_options"].timeout == 60_000 for c in gemini.call_args_list)
+    assert all(c.kwargs["timeout"] == 60 for c in openai.call_args_list)
+
+
+@pytest.mark.parametrize("target, provider", [
+    ("google.genai.Client", GeminiEmbeddingProvider(api_key="valid-mock-gemini-key")),
+    ("openai.OpenAI", OpenAIEmbeddingProvider(api_key="sk-valid-mock-openai-key")),
+])
+def test_failed_embedding_call_is_not_replaced_by_incompatible_vectors(target, provider):
+    """Mixing local vectors into an index of real ones silently breaks search."""
+    with patch(target, side_effect=Exception("503")), pytest.raises(RuntimeError):
+        provider.get_embeddings(["text"])

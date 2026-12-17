@@ -4,6 +4,7 @@ from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Optional
 
 from app.config import settings
+from app.services.gemini import create_gemini_client
 
 logger = logging.getLogger(__name__)
 
@@ -61,10 +62,9 @@ class GeminiLLMProvider(BaseLLMProvider):
 
         start_time = time.time()
         try:
-            from google import genai
             from google.genai import types
 
-            client = genai.Client(api_key=self.api_key)
+            client = create_gemini_client(self.api_key)
 
             # Build multi-turn content items preserving conversation context
             contents = []
@@ -176,7 +176,7 @@ class OpenAILLMProvider(BaseLLMProvider):
         start_time = time.time()
         try:
             from openai import OpenAI
-            client = OpenAI(api_key=self.api_key)
+            client = OpenAI(api_key=self.api_key, timeout=settings.AI_TIMEOUT_SECONDS)
 
             messages = [{"role": "system", "content": system_prompt}]
             if conversation_history:

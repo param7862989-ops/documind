@@ -1,6 +1,7 @@
 from app.models.user import User
 from app.models.document import Document, DocumentChunk, DocumentStatus
 from app.models.conversation import Conversation, Message, MessageRole
+from app.models.ai_usage import AIUsage
 
 __all__ = [
     "User",
@@ -10,4 +11,5 @@ __all__ = [
     "Conversation",
     "Message",
     "MessageRole",
+    "AIUsage",
 ]

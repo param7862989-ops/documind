@@ -4,6 +4,7 @@ import logging
 from abc import ABC, abstractmethod
 from typing import List, Optional
 from app.config import settings
+from app.services.gemini import create_gemini_client
 
 logger = logging.getLogger(__name__)
 
@@ -45,10 +46,9 @@ class GeminiEmbeddingProvider(BaseEmbeddingProvider):
             return LocalSemanticEmbeddingProvider(dimension=self.dimension).get_embeddings(texts)
 
         try:
-            from google import genai
             from google.genai import types
 
-            client = genai.Client(api_key=self.api_key)
+            client = create_gemini_client(self.api_key)
 
             config = types.EmbedContentConfig(
                 output_dimensionality=self.dimension,
@@ -104,10 +104,8 @@ class GeminiEmbeddingProvider(BaseEmbeddingProvider):
             return vectors
 
         except Exception as e:
-            if settings.ENVIRONMENT == "production":
-                raise RuntimeError(f"Gemini embedding API call failed in production: {e}") from e
-            logger.warning("Gemini embedding call failed: %s. Falling back to local semantic provider.", e)
-            return LocalSemanticEmbeddingProvider(dimension=self.dimension).get_embeddings(texts)
+            # Never store local vectors instead: they cannot be compared with Gemini's.
+            raise RuntimeError(f"Gemini embedding API call failed: {e}") from e
 
 
 class OpenAIEmbeddingProvider(BaseEmbeddingProvider):
@@ -133,17 +131,14 @@ class OpenAIEmbeddingProvider(BaseEmbeddingProvider):
 
         try:
             from openai import OpenAI
-            client = OpenAI(api_key=self.api_key)
+            client = OpenAI(api_key=self.api_key, timeout=settings.AI_TIMEOUT_SECONDS)
             response = client.embeddings.create(
                 input=texts,
                 model=self.model,
             )
             return [item.embedding for item in response.data]
         except Exception as e:
-            if settings.ENVIRONMENT == "production":
-                raise RuntimeError(f"OpenAI embedding API call failed in production: {e}") from e
-            logger.warning("OpenAI embedding call failed: %s. Falling back to local semantic provider.", e)
-            return LocalSemanticEmbeddingProvider(dimension=self.dimension).get_embeddings(texts)
+            raise RuntimeError(f"OpenAI embedding API call failed: {e}") from e
 
 
 class LocalSemanticEmbeddingProvider(BaseEmbeddingProvider):
