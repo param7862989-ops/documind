@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
@@ -22,6 +23,15 @@ from app.config import settings
 router = APIRouter()
 
 
+def owned_document_ids(db: Session, user_id: str, document_ids: List[str]) -> List[str]:
+    """Returns the given IDs that still exist and belong to the user, in the same order."""
+    if not document_ids:
+        return []
+    rows = db.query(Document.id).filter(Document.id.in_(document_ids), Document.user_id == user_id).all()
+    owned = {row[0] for row in rows}
+    return [doc_id for doc_id in dict.fromkeys(document_ids) if doc_id in owned]
+
+
 @router.post("", response_model=MessageResponse)
 def send_chat_message(
     request: Request,
@@ -34,17 +44,12 @@ def send_chat_message(
     ai_usage_service.check_user_quota(user_id=current_user.id, max_daily_operations=settings.AI_QUOTA_PER_USER_DAILY)
 
     # Validate that all requested document IDs belong to current user
-    if payload.document_ids and len(payload.document_ids) > 0:
-        owned_count = (
-            db.query(Document.id)
-            .filter(Document.id.in_(payload.document_ids), Document.user_id == current_user.id)
-            .count()
+    requested_ids = payload.document_ids or []
+    if len(owned_document_ids(db, current_user.id, requested_ids)) != len(set(requested_ids)):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="One or more selected documents do not belong to your account."
         )
-        if owned_count != len(payload.document_ids):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="One or more selected documents do not belong to your account."
-            )
 
     conversation = None
     if payload.conversation_id:
@@ -69,6 +74,9 @@ def send_chat_message(
         db.add(conversation)
         db.commit()
         db.refresh(conversation)
+    elif payload.document_ids is not None:
+        conversation.selected_document_ids = payload.document_ids
+    conversation.updated_at = datetime.now(timezone.utc)
 
     # Record User Message
     user_msg = Message(
@@ -90,8 +98,8 @@ def send_chat_message(
     )
     history = [{"role": m.role.value, "content": m.content} for m in reversed(recent_msgs)]
 
-    # Target documents
-    target_doc_ids = payload.document_ids or conversation.selected_document_ids
+    # No selection means all documents. Documents deleted since the last message are dropped.
+    target_doc_ids = owned_document_ids(db, current_user.id, conversation.selected_document_ids)
 
     # Retrieve relevant document chunks
     retrieved_chunks = rag_service.retrieve_relevant_chunks(
@@ -173,7 +181,9 @@ def get_conversation(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Conversation not found or access denied."
         )
-    return conversation
+    response = ConversationResponse.model_validate(conversation)
+    response.selected_document_ids = owned_document_ids(db, current_user.id, response.selected_document_ids)
+    return response
 
 
 @router.delete("/conversations/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)

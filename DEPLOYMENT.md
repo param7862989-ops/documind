@@ -94,11 +94,10 @@ Set the following environment variables in your cloud backend service (Render, R
 4. Deploy the service and note the live URL: `https://api.yourdomain.com` (or `https://documind-backend.onrender.com`).
 
 ### Step 7: Run Database Migrations
-Run Alembic migrations against the production database:
+The Docker image runs `alembic upgrade head` every time it starts, before the API accepts traffic. If your host uses its own start command instead of the image's, run the migrations yourself before each deploy:
 ```bash
 alembic upgrade head
 ```
-*(The backend lifespan also automatically verifies table schema and the HNSW pgvector 1536-dimensional index on startup).*
 
 ### Step 8: Configure Frontend API URL
 In your frontend hosting platform (Vercel / Cloudflare Pages / Netlify):

@@ -153,8 +153,9 @@ NEXT_PUBLIC_API_URL=http://localhost:8000/api/v1
 
 ### 1. Run with Docker Compose
 ```bash
-docker-compose up --build
+GEMINI_API_KEY=your-key docker-compose up --build
 ```
+The key can also live in a `.env` file next to `docker-compose.yml` or in `backend/.env`. Without a key the app runs in offline mode with simple extractive answers. Database migrations run when the backend starts.
 - Frontend UI: `http://localhost:3000`
 - Backend REST API: `http://localhost:8000`
 - Interactive Swagger Docs: `http://localhost:8000/api/v1/docs`

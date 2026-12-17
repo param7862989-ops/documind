@@ -25,7 +25,11 @@ services:
     restart: always
     environment:
       DATABASE_URL: postgresql://postgres:postgrespassword@db:5432/documind
-      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      # No value: passed on from your shell or .env only when set, so backend/.env still works
+      GEMINI_API_KEY:
+      OPENAI_API_KEY:
+      AI_PROVIDER:
+      EMBEDDING_PROVIDER:
       SECRET_KEY: ${SECRET_KEY:-supersecretjwtkeyforlocaldocumentintelligence}
       STORAGE_PROVIDER: local
       ENVIRONMENT: development

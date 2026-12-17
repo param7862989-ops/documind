@@ -94,7 +94,7 @@ export interface AuthResponse {
   user: User;
 }
 
-export type DocumentStatus = "UPLOADING" | "PROCESSING" | "READY" | "FAILED";
+export type DocumentStatus = "UPLOADING" | "QUEUED" | "PROCESSING" | "READY" | "FAILED";
 
 export interface DocumentItem {
   id: string;

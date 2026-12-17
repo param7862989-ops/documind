@@ -111,43 +111,22 @@ export default function DashboardPage() {
 
   // 2. Targeted Document Processing Status Polling
   useEffect(() => {
-    const pendingDocs = documents.filter(
-      (d) => d.status === "UPLOADING" || d.status === "PROCESSING"
-    );
+    const pendingDocs = documents.filter((d) => d.status !== "READY" && d.status !== "FAILED");
     if (pendingDocs.length === 0) return;
 
-    const interval = setInterval(async () => {
-      try {
-        let hasChanges = false;
-        const updatedDocs = await Promise.all(
-          documents.map(async (doc) => {
-            if (doc.status === "UPLOADING" || doc.status === "PROCESSING") {
-              try {
-                const statusData = await getDocumentStatus(doc.id);
-                if (statusData.status !== doc.status) {
-                  hasChanges = true;
-                  return {
-                    ...doc,
-                    status: statusData.status,
-                    page_count: statusData.page_count,
-                    chunk_count: statusData.chunk_count,
-                    error_message: statusData.error_message,
-                  };
-                }
-              } catch (e) {
-                console.error(`Failed to poll status for doc ${doc.id}:`, e);
-              }
-            }
-            return doc;
-          })
-        );
-
-        if (hasChanges) {
-          setDocuments(updatedDocs);
+    const interval = setInterval(() => {
+      pendingDocs.forEach(async (doc) => {
+        try {
+          const { status, page_count, chunk_count, error_message } = await getDocumentStatus(doc.id);
+          if (status === doc.status) return;
+          // Update only this document: the list may have changed while the request was running.
+          setDocuments((prev) =>
+            prev.map((d) => (d.id === doc.id ? { ...d, status, page_count, chunk_count, error_message } : d))
+          );
+        } catch (e) {
+          console.error(`Failed to poll status for doc ${doc.id}:`, e);
         }
-      } catch (err) {
-        console.error("Polling error:", err);
-      }
+      });
     }, 2500);
 
     return () => clearInterval(interval);
@@ -302,7 +281,7 @@ export default function DashboardPage() {
       const assistantMessage = await sendChatMessage(
         query,
         activeConversationId || undefined,
-        selectedDocIds.length > 0 ? selectedDocIds : undefined
+        selectedDocIds
       );
 
       setMessages((prev) => [...prev, assistantMessage]);
