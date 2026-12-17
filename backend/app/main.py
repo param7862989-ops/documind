@@ -13,6 +13,7 @@ from app.core.logging_config import setup_logging, request_id_ctx
 from app.core.database import engine, Base, SessionLocal
 import app.models  # Ensure all models are registered with Base metadata
 from app.api.v1.router import api_router
+from app.services.ingestion import ingestion_pipeline
 
 # Initialize application logging
 setup_logging(settings.ENVIRONMENT)
@@ -31,10 +32,12 @@ async def lifespan(app: FastAPI):
             with engine.connect() as conn:
                 conn.execute(text("SELECT 1"))
             logger.info("Database connectivity verified.")
+        ingestion_pipeline.resume_unfinished()
     except Exception as e:
         logger.warning("Database connectivity notice (will retry when DB available): %s", e)
 
     yield
+    ingestion_pipeline.stop()
 
 
 app = FastAPI(

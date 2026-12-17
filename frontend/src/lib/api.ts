@@ -202,6 +202,10 @@ export async function getDocumentChunks(id: string): Promise<DocumentChunk[]> {
   return await apiFetch<DocumentChunk[]>(`/documents/${id}/chunks`);
 }
 
+export async function retryDocument(id: string): Promise<DocumentItem> {
+  return await apiFetch<DocumentItem>(`/documents/${id}/retry`, { method: "POST" });
+}
+
 export async function deleteDocumentItem(id: string): Promise<void> {
   return await apiFetch<void>(`/documents/${id}`, { method: "DELETE" });
 }

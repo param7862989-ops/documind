@@ -68,6 +68,8 @@ class Document(Base):
     content_hash = Column(String(64), nullable=True, index=True)  # SHA-256 checksum
     status = Column(SQLEnum(DocumentStatus), default=DocumentStatus.QUEUED, nullable=False, index=True)
     error_message = Column(Text, nullable=True)
+    # Starts since the last success or manual retry. Stops a file that crashes the server from looping.
+    processing_attempts = Column(Integer, default=0, server_default="0", nullable=False)
     page_count = Column(Integer, default=0, nullable=False)
     chunk_count = Column(Integer, default=0, nullable=False)
     doc_metadata = Column(JSON, default=dict, nullable=False)

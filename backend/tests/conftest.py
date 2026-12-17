@@ -26,3 +26,8 @@ from app.core.database import Base, engine  # noqa: E402
 
 if engine.dialect.name == "sqlite":
     Base.metadata.create_all(engine)
+
+# Process uploads right away instead of in background threads, so tests can check the result.
+from app.services.ingestion import ingestion_pipeline  # noqa: E402
+
+ingestion_pipeline.submit = ingestion_pipeline.process_document

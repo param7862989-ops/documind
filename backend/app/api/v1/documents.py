@@ -1,10 +1,10 @@
 import io
-import os
 import uuid
 import logging
-from typing import List, Optional
+from typing import List
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status, BackgroundTasks
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
 from app.config import settings
@@ -16,7 +16,7 @@ from app.models.document import Document, DocumentStatus, DocumentChunk
 from app.schemas.document import DocumentResponse, DocumentChunkResponse
 from app.api.deps import get_current_active_user
 from app.services.ai_usage import ai_usage_service
-from app.services.storage import get_storage_service
+from app.services.storage import LocalStorageService, get_storage_service
 from app.services.ingestion import ingestion_pipeline
 
 logger = logging.getLogger(__name__)
@@ -58,9 +58,9 @@ async def upload_document(
     5. Creates document record with QUEUED status.
     6. Dispatches non-blocking background ingestion worker.
     """
-    rate_limiter.check(
-        request, action_name="documents_upload", max_requests=30, window_seconds=60, user_id=current_user.id
-    )
+    user_id = current_user.id
+    rate_limiter.check(request, action_name="documents_upload", max_requests=30, window_seconds=60, user_id=user_id)
+    await run_in_threadpool(db.commit)  # give the connection back, a slow upload can take minutes
 
     max_bytes = settings.MAX_FILE_SIZE_MB * 1024 * 1024
     async with request.form(max_files=1) as form:
@@ -76,23 +76,41 @@ async def upload_document(
         )
         content_type = file.content_type or "application/octet-stream"
 
-    ai_usage_service.reserve(db, current_user.id, "document_embedding", settings.AI_QUOTA_PER_USER_DAILY)
+    doc = await run_in_threadpool(
+        store_document, db, user_id, content_bytes, safe_filename, file_type, content_hash, content_type
+    )
+
+    # Dispatch asynchronous background ingestion
+    background_tasks.add_task(ingestion_pipeline.submit, doc.id)
+
+    return doc
+
+
+def store_document(
+    db: Session,
+    user_id: str,
+    content_bytes: bytes,
+    safe_filename: str,
+    file_type: str,
+    content_hash: str,
+    content_type: str,
+) -> Document:
+    """Saves the file and its record. Waits for storage and database, so call it outside the event loop."""
+    ai_usage_service.reserve(db, user_id, "document_embedding", settings.AI_QUOTA_PER_USER_DAILY)
 
     doc_id = str(uuid.uuid4())
-    storage = get_storage_service()
-    storage_path = storage.save_file(
+    storage_path = get_storage_service().save_file(
         file_obj=io.BytesIO(content_bytes),
         filename=safe_filename,
         content_type=content_type,
-        user_id=current_user.id,
+        user_id=user_id,
         document_id=doc_id,
     )
 
-    title = safe_filename.rsplit(".", 1)[0]
     doc = Document(
         id=doc_id,
-        user_id=current_user.id,
-        title=title,
+        user_id=user_id,
+        title=safe_filename.rsplit(".", 1)[0],
         original_filename=safe_filename,
         file_type=file_type,
         file_size=len(content_bytes),
@@ -107,10 +125,6 @@ async def upload_document(
     db.add(doc)
     db.commit()
     db.refresh(doc)
-
-    # Dispatch asynchronous background ingestion
-    background_tasks.add_task(ingestion_pipeline.process_document, doc.id)
-
     return doc
 
 
@@ -246,10 +260,11 @@ def retry_document_processing(
     ai_usage_service.reserve(db, current_user.id, "document_embedding", settings.AI_QUOTA_PER_USER_DAILY)
     doc.status = DocumentStatus.QUEUED
     doc.error_message = None
+    doc.processing_attempts = 0
     db.commit()
     db.refresh(doc)
 
-    background_tasks.add_task(ingestion_pipeline.process_document, doc.id)
+    background_tasks.add_task(ingestion_pipeline.submit, doc.id)
     return doc
 
 
@@ -273,12 +288,20 @@ def delete_document(
             detail="Document not found or access denied."
         )
 
-    # Delete storage file
-    storage = get_storage_service()
+    # Delete the file first. If that fails keep the record, or the user's file would stay in storage unseen.
+    # Paths without a scheme were saved on local disk, perhaps before moving to cloud storage.
     try:
-        storage.delete_file(doc.storage_path)
+        storage = get_storage_service() if "://" in doc.storage_path else LocalStorageService()
+        deleted = storage.delete_file(doc.storage_path)
     except Exception as e:
-        logger.warning("Failed to delete storage file %s: %s", doc.storage_path, e)
+        logger.exception("Deleting storage file %s failed: %s", doc.storage_path, e)
+        deleted = False
+    if not deleted:
+        logger.error("Document %s was not deleted: its file %s is still in storage.", doc.id, doc.storage_path)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="The file could not be deleted from storage. Please try again."
+        )
 
     db.delete(doc)
     db.commit()

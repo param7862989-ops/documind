@@ -13,6 +13,7 @@ interface DocumentListProps {
   onCompare: () => void;
   onInspect: (doc: DocumentItem, e: MouseEvent) => void;
   onDelete: (id: string, e: MouseEvent) => void;
+  onRetry: (id: string, e: MouseEvent) => void;
   onUploadClick?: () => void;
   className?: string;
 }
@@ -26,6 +27,7 @@ export function DocumentList({
   onCompare,
   onInspect,
   onDelete,
+  onRetry,
   onUploadClick,
   className = "",
 }: DocumentListProps) {
@@ -98,6 +100,7 @@ export function DocumentList({
             onSelect={() => onSelect(doc.id)}
             onInspect={(e) => onInspect(doc, e)}
             onDelete={(e) => onDelete(doc.id, e)}
+            onRetry={(e) => onRetry(doc.id, e)}
           />
         ))}
       </div>

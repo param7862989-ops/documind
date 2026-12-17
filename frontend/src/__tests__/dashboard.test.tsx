@@ -83,6 +83,18 @@ describe("document status", () => {
     expect(screen.getByText("No readable text was found in this document.")).toBeInTheDocument();
   });
 
+  it("lets the user retry a failed document", async () => {
+    mocked.getDocumentsList.mockResolvedValue([doc("scan", "FAILED"), doc("fine", "READY")]);
+    mocked.retryDocument.mockResolvedValue(doc("scan", "QUEUED"));
+    await openDashboard();
+    fireEvent.click(screen.getByText(/Manage Docs/));
+    expect(screen.queryByLabelText("Retry fine.pdf")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Retry scan.pdf"));
+    await tick();
+    expect(mocked.retryDocument).toHaveBeenCalledWith("scan");
+    expect(screen.getByText("Queued")).toBeInTheDocument();
+  });
+
   it("does not bring back a document deleted while a status check was running", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     mocked.getDocumentsList.mockResolvedValue([doc("gone", "PROCESSING"), doc("kept", "PROCESSING")]);

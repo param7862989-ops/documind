@@ -11,6 +11,7 @@ import {
   getDocumentChunks,
   uploadDocumentFile,
   deleteDocumentItem,
+  retryDocument,
   sendChatMessage,
   getConversationsList,
   getConversationDetail,
@@ -188,6 +189,16 @@ export default function DashboardPage() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Delete failed.";
       setErrorMessage(msg);
+    }
+  }
+
+  async function handleRetryDocument(docId: string, e: MouseEvent) {
+    e.stopPropagation();
+    try {
+      const updated = await retryDocument(docId);
+      setDocuments((prev) => prev.map((d) => (d.id === docId ? updated : d)));
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Retry failed.");
     }
   }
 
@@ -467,6 +478,7 @@ export default function DashboardPage() {
               onCompare={handleCompareDocuments}
               onInspect={handleInspectDocument}
               onDelete={handleDeleteDocument}
+              onRetry={handleRetryDocument}
             />
           </div>
         ) : (

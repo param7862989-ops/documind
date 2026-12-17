@@ -89,10 +89,9 @@ class LocalStorageService(BaseStorageService):
                 parent_dir = os.path.dirname(storage_path)
                 if os.path.exists(parent_dir) and not os.listdir(parent_dir):
                     os.rmdir(parent_dir)
-                return True
-            except Exception:
+            except OSError:
                 return False
-        return False
+        return True  # also when the file was already gone
 
 
 class S3StorageService(BaseStorageService):
@@ -310,7 +309,8 @@ class SupabaseStorageService(BaseStorageService):
         try:
             with httpx.Client(timeout=self.timeout) as client:
                 resp = client.delete(url, headers=self.headers)
-                return resp.status_code in (200, 204, 404)
+                # Supabase reports a missing file as status 400 with "statusCode": "404" in the body.
+                return resp.status_code in (200, 204, 404) or (resp.status_code == 400 and '"404"' in resp.text)
         except Exception:
             return False
 
