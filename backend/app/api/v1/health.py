@@ -58,12 +58,12 @@ def readiness_check(db: Session = Depends(get_db)):
 
 
 @router.get("/health/metrics", summary="System Observability & AI Metrics")
-async def system_metrics():
+def system_metrics(db: Session = Depends(get_db)):
     """
     Lightweight operational observability metrics endpoint.
     Exposes request counters, embedding volumes, and token totals.
     """
-    metrics = ai_usage_service.get_system_metrics()
+    metrics = ai_usage_service.get_system_metrics(db)
     return {
         "status": "ok",
         "service": settings.PROJECT_NAME,

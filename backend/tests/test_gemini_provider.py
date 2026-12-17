@@ -2,7 +2,7 @@ import os
 import pytest
 from unittest.mock import MagicMock, patch
 
-from app.config import Settings
+from app.config import Settings, settings
 from app.services.llm import (
     BaseLLMProvider,
     GeminiLLMProvider,
@@ -24,18 +24,13 @@ from app.services.rag import rag_service
 # 1. Configuration & Provider Selection Tests
 # =========================================================================
 
-def test_gemini_settings_defaults():
+def test_gemini_settings_defaults(monkeypatch):
     """Verify Gemini configuration defaults are properly defined."""
-    s = Settings(
-        ENVIRONMENT="development",
-        AI_PROVIDER="gemini",
-        GEMINI_MODEL="gemini-2.5-flash",
-        GEMINI_EMBEDDING_MODEL="gemini-embedding-2",
-        EMBEDDING_PROVIDER="gemini",
-        EMBEDDING_DIMENSION=1536,
-    )
+    for name in ("AI_PROVIDER", "EMBEDDING_PROVIDER"):  # set by conftest.py
+        monkeypatch.delenv(name)
+    s = Settings(_env_file=None)
     assert s.AI_PROVIDER == "gemini"
-    assert s.GEMINI_MODEL == "gemini-2.5-flash"
+    assert s.GEMINI_MODEL == "gemini-3.5-flash-lite"
     assert s.GEMINI_EMBEDDING_MODEL == "gemini-embedding-2"
     assert s.EMBEDDING_PROVIDER == "gemini"
     assert s.EMBEDDING_DIMENSION == 1536
@@ -68,10 +63,10 @@ def test_provider_selection_factory():
     # Gemini selection
     with patch("app.services.llm.settings.AI_PROVIDER", "gemini"), \
          patch("app.services.llm.settings.GEMINI_API_KEY", "test-gemini-key-12345"), \
-         patch("app.services.llm.settings.GEMINI_MODEL", "gemini-2.5-flash"):
+         patch("app.services.llm.settings.GEMINI_MODEL", "gemini-3.5-flash-lite"):
         provider = get_llm_provider()
         assert isinstance(provider, GeminiLLMProvider)
-        assert provider.get_model_name() == "gemini-2.5-flash"
+        assert provider.get_model_name() == "gemini-3.5-flash-lite"
 
     # OpenAI selection
     with patch("app.services.llm.settings.AI_PROVIDER", "openai"), \
@@ -191,7 +186,7 @@ def test_gemini_query_embedding_mock_call():
 
 def test_gemini_llm_missing_api_key_raises_error():
     """Verify GeminiLLMProvider raises clear RuntimeError when API key is missing."""
-    provider = GeminiLLMProvider(api_key="", model="gemini-2.5-flash")
+    provider = GeminiLLMProvider(api_key="", model="gemini-3.5-flash-lite")
     with pytest.raises(RuntimeError, match="GEMINI_API_KEY is missing or invalid"):
         provider.generate_answer(
             system_prompt="System prompt",
@@ -202,7 +197,7 @@ def test_gemini_llm_missing_api_key_raises_error():
 def test_gemini_llm_generation_mock_call():
     """Verify GeminiLLMProvider passes system instruction, history, and prompt to google-genai."""
     mock_response = MagicMock()
-    mock_response.text = "Grounded answer from Gemini 2.5 [Document, Page 1]"
+    mock_response.text = "Grounded answer from Gemini [Document, Page 1]"
     mock_response.usage_metadata.total_token_count = 142
 
     mock_client = MagicMock()
@@ -211,7 +206,7 @@ def test_gemini_llm_generation_mock_call():
     with patch("google.genai.Client", return_value=mock_client):
         provider = GeminiLLMProvider(
             api_key="valid-mock-gemini-key",
-            model="gemini-2.5-flash",
+            model="gemini-3.5-flash-lite",
         )
 
         history = [
@@ -226,16 +221,16 @@ def test_gemini_llm_generation_mock_call():
             temperature=0.1,
         )
 
-        assert result["answer"] == "Grounded answer from Gemini 2.5 [Document, Page 1]"
-        assert result["model"] == "gemini-2.5-flash"
+        assert result["answer"] == "Grounded answer from Gemini [Document, Page 1]"
+        assert result["model"] == "gemini-3.5-flash-lite"
         assert result["token_count"] == 142
         assert result["latency_ms"] >= 0.0
 
         mock_client.models.generate_content.assert_called_once()
         call_kwargs = mock_client.models.generate_content.call_args.kwargs
-        assert call_kwargs["model"] == "gemini-2.5-flash"
+        assert call_kwargs["model"] == "gemini-3.5-flash-lite"
         assert call_kwargs["config"].system_instruction == "You are a strict document analysis assistant."
-        assert call_kwargs["config"].temperature == 0.1
+        assert call_kwargs["config"].temperature is None  # deprecated by Google
         assert len(call_kwargs["contents"]) == 3  # 2 history messages + 1 user prompt
 
 
@@ -247,7 +242,7 @@ def test_gemini_llm_api_failure_raises_error():
     with patch("google.genai.Client", return_value=mock_client):
         provider = GeminiLLMProvider(
             api_key="valid-mock-gemini-key",
-            model="gemini-2.5-flash",
+            model="gemini-3.5-flash-lite",
         )
 
         with pytest.raises(RuntimeError, match="Gemini API generation error"):
@@ -293,4 +288,42 @@ def test_rag_service_with_gemini_provider():
         assert "Section 4" in res["answer"]
         assert len(res["citations"]) == 1
         assert res["citations"][0].document_title == "AlphaCorp_MSA"
-        assert res["model"] == "gemini-2.5-flash"
+        assert res["model"] == settings.GEMINI_MODEL
+
+
+# =========================================================================
+# 5. Failure behaviour
+# =========================================================================
+
+def test_every_ai_client_has_a_timeout():
+    """A provider that stops answering must not block a worker forever."""
+    with patch("google.genai.Client") as gemini, patch("openai.OpenAI") as openai:
+        for provider in (
+            GeminiLLMProvider(api_key="valid-mock-gemini-key"),
+            OpenAILLMProvider(api_key="sk-valid-mock-openai-key"),
+        ):
+            try:
+                provider.generate_answer(system_prompt="s", user_prompt="u")
+            except RuntimeError:
+                pass  # only the client settings matter here
+        for provider in (
+            GeminiEmbeddingProvider(api_key="valid-mock-gemini-key"),
+            OpenAIEmbeddingProvider(api_key="sk-valid-mock-openai-key"),
+        ):
+            try:
+                provider.get_embeddings(["text"])
+            except Exception:
+                pass
+    assert gemini.call_count == 2 and openai.call_count == 2
+    assert all(c.kwargs["http_options"].timeout == 60_000 for c in gemini.call_args_list)
+    assert all(c.kwargs["timeout"] == 60 for c in openai.call_args_list)
+
+
+@pytest.mark.parametrize("target, provider", [
+    ("google.genai.Client", GeminiEmbeddingProvider(api_key="valid-mock-gemini-key")),
+    ("openai.OpenAI", OpenAIEmbeddingProvider(api_key="sk-valid-mock-openai-key")),
+])
+def test_failed_embedding_call_is_not_replaced_by_incompatible_vectors(target, provider):
+    """Mixing local vectors into an index of real ones silently breaks search."""
+    with patch(target, side_effect=Exception("503")), pytest.raises(RuntimeError):
+        provider.get_embeddings(["text"])

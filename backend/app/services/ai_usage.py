@@ -1,121 +1,71 @@
-import time
 import logging
-from collections import defaultdict
-from typing import Dict, List, Optional, Any
-from pydantic import BaseModel
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict
+
 from fastapi import HTTPException, status
-from app.config import settings
+from sqlalchemy import case, func
+from sqlalchemy.orm import Session
+
+from app.models.ai_usage import AIUsage
+from app.models.user import User
 
 logger = logging.getLogger(__name__)
 
 
-class AIUsageRecord(BaseModel):
-    timestamp: float
-    user_id: str
-    operation: str  # "chat_completion", "embedding_batch", "compare_generation"
-    model: str
-    token_count: int
-    latency_ms: float
-    status: str = "success"
-
-
 class AIUsageService:
-    """
-    Lightweight in-memory AI usage and spending guardrail tracker.
-    Tracks AI request volumes, estimated tokens, latencies, and enforces user daily quotas.
-    """
-    def __init__(self):
-        # Maps user_id -> list of AIUsageRecord
-        self._user_usage: Dict[str, List[AIUsageRecord]] = defaultdict(list)
-        # Global metrics counters
-        self._total_requests: int = 0
-        self._total_embeddings: int = 0
-        self._total_tokens: int = 0
+    """Tracks AI operations in the database and enforces the daily quota per user."""
 
-    def record_usage(
-        self,
-        user_id: str,
-        operation: str,
-        model: str,
-        token_count: int,
-        latency_ms: float,
-        status: str = "success"
-    ) -> None:
-        """Records an AI operation for observability and metrics."""
-        rec = AIUsageRecord(
-            timestamp=time.time(),
-            user_id=user_id,
-            operation=operation,
-            model=model,
-            token_count=token_count,
-            latency_ms=latency_ms,
-            status=status,
-        )
-        self._user_usage[user_id].append(rec)
-        self._total_requests += 1
-        if "embedding" in operation.lower():
-            self._total_embeddings += 1
-        self._total_tokens += token_count
-
-        logger.info(
-            "AI Operation completed: op=%s model=%s user=%s tokens=%d latency=%.1fms status=%s",
-            operation,
-            model,
-            user_id,
-            token_count,
-            latency_ms,
-            status,
-            extra={
-                "operation": operation,
-                "model": model,
-                "user_id": user_id,
-                "token_count": token_count,
-                "latency_ms": latency_ms,
-            }
-        )
-
-    def check_user_quota(self, user_id: str, max_daily_operations: int = 200) -> None:
+    def reserve(self, db: Session, user_id: str, operation: str, max_daily_operations: int) -> str:
         """
-        Enforces a daily quota on AI operations per user to prevent runaway API spend.
+        Counts one operation against the user's quota before it runs and commits. Failed operations
+        count too, because the provider may have charged for them. Returns the usage ID.
         """
-        now = time.time()
-        one_day_ago = now - 86400
-
-        # Purge records older than 24 hours for this user
-        records = [r for r in self._user_usage[user_id] if r.timestamp > one_day_ago]
-        self._user_usage[user_id] = records
-
-        if len(records) >= max_daily_operations:
+        # Lock the user's row: parallel requests would otherwise all see the same count and pass.
+        db.query(User.id).filter(User.id == user_id).with_for_update(key_share=True).first()
+        used = (
+            db.query(func.count(AIUsage.id))
+            .filter(AIUsage.user_id == user_id, AIUsage.created_at > datetime.now(timezone.utc) - timedelta(days=1))
+            .scalar()
+        )
+        if used >= max_daily_operations:
+            db.rollback()
             logger.warning("User %s exceeded daily AI quota (%d operations)", user_id, max_daily_operations)
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 detail=f"Daily AI usage quota reached ({max_daily_operations} requests/day). Please try again tomorrow.",
                 headers={"Retry-After": "86400"}
             )
+        usage = AIUsage(user_id=user_id, operation=operation)
+        db.add(usage)
+        db.flush()
+        usage_id = usage.id
+        db.commit()
+        return usage_id
 
-    def get_user_metrics(self, user_id: str) -> Dict[str, Any]:
-        """Returns usage summary for a specific user."""
-        now = time.time()
-        one_day_ago = now - 86400
-        recent = [r for r in self._user_usage[user_id] if r.timestamp > one_day_ago]
-        total_tokens = sum(r.token_count for r in recent)
-        avg_latency = (sum(r.latency_ms for r in recent) / len(recent)) if recent else 0.0
+    def record_result(self, db: Session, usage_id: str, result: Dict[str, Any]) -> None:
+        """Adds model and token numbers to a reserved operation once it has succeeded, and commits."""
+        model, tokens = result.get("model"), result.get("token_count", 0)
+        db.query(AIUsage).filter(AIUsage.id == usage_id).update({"model": model, "token_count": tokens})
+        db.commit()
+        logger.info(
+            "AI operation completed: usage=%s model=%s tokens=%d latency=%.1fms",
+            usage_id, model, tokens, result.get("latency_ms", 0.0),
+            extra={"usage_id": usage_id, "model": model, "token_count": tokens, "latency_ms": result.get("latency_ms", 0.0)},
+        )
 
-        return {
-            "user_id": user_id,
-            "requests_last_24h": len(recent),
-            "tokens_last_24h": total_tokens,
-            "avg_latency_ms": round(avg_latency, 2),
-            "quota_limit": getattr(settings, "AI_QUOTA_PER_USER_DAILY", 200),
-        }
-
-    def get_system_metrics(self) -> Dict[str, Any]:
+    def get_system_metrics(self, db: Session) -> Dict[str, Any]:
         """Returns high-level system-wide AI usage metrics for observability."""
+        requests, embeddings, tokens, users = db.query(
+            func.count(AIUsage.id),
+            func.count(case((AIUsage.operation == "document_embedding", 1))),
+            func.coalesce(func.sum(AIUsage.token_count), 0),
+            func.count(AIUsage.user_id.distinct()),
+        ).one()
         return {
-            "total_ai_requests": self._total_requests,
-            "total_embeddings": self._total_embeddings,
-            "total_estimated_tokens": self._total_tokens,
-            "active_users_tracked": len(self._user_usage),
+            "total_ai_requests": requests,
+            "total_embeddings": embeddings,
+            "total_estimated_tokens": tokens,
+            "active_users_tracked": users,
         }
 
 

@@ -20,8 +20,9 @@ def clean_text(text: str) -> str:
     # Normalize carriage returns
     cleaned = cleaned.replace("\r\n", "\n").replace("\r", "\n")
 
-    # Fix dehyphenation across linebreaks (e.g., "agree-\nment" -> "agreement")
-    cleaned = re.sub(r"(\w+)-\n(\w+)", r"\1\2", cleaned)
+    # Fix dehyphenation across linebreaks (e.g., "agree-\nment" -> "agreement").
+    # Letters only: joining digits would turn "10-\n20" into "1020".
+    cleaned = re.sub(r"(?<=[^\W\d_])-\n(?=[^\W\d_])", "", cleaned)
 
     # Replace 3 or more consecutive newlines with exactly 2 newlines (preserve paragraphs)
     cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)

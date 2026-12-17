@@ -37,14 +37,14 @@ DocuMind implements defense-in-depth security principles across the entire docum
 - Path traversal (`../`) checks are enforced on local storage paths to ensure files cannot escape the configured storage boundary.
 
 ### 4. RAG & Prompt Injection Protection
-- Untrusted document text is enclosed within strict structured XML data boundaries (`[DOCUMENT DATA START]...[DOCUMENT DATA END]`).
-- Adversarial override directives (such as instructions to reveal system prompts or ignore previous constraints) are sanitized before prompt synthesis.
+- Untrusted document text is enclosed within data boundaries (`[DOCUMENT DATA START]...[DOCUMENT DATA END]`). Forged boundary markers inside documents are removed, and the model is instructed to treat everything between the markers as data.
+- Known override phrases (such as "ignore previous instructions") are removed from citation excerpts, but not from the text sent to the model, because real documents may contain them. No filter stops every prompt injection: an answer about a hostile document can still be manipulated. The model has no tools and only sees the asking user's own documents.
 - Native database vector queries utilize parameterized SQL statements to eliminate SQL injection risks.
 
 ### 5. Authentication & Secrets
 - Passwords are encrypted using salted bcrypt hashing with complexity enforcement (minimum 8 characters with alphanumeric diversity).
 - JSON Web Tokens (JWT) are signed using HS256 with expiration enforcement. In production environments, weak or default secret keys trigger immediate startup validation errors.
-- Rate limiting is enforced on authentication, document upload, and AI query endpoints.
+- Rate limiting is enforced on authentication, document upload, and AI query endpoints. It counts per server process and relies on a correct `TRUSTED_PROXY_COUNT` (see DEPLOYMENT.md).
 
 ---
 

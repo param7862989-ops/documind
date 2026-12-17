@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, MouseEvent } from "react";
+import { useCallback, useEffect, useRef, useState, MouseEvent } from "react";
 import { useRouter } from "next/navigation";
 import { Menu, ChevronLeft, RefreshCw } from "lucide-react";
 
@@ -11,6 +11,7 @@ import {
   getDocumentChunks,
   uploadDocumentFile,
   deleteDocumentItem,
+  retryDocument,
   sendChatMessage,
   getConversationsList,
   getConversationDetail,
@@ -42,6 +43,7 @@ export default function DashboardPage() {
   // Auth & Core Data
   const [user, setUser] = useState<UserType | null>(null);
   const [isAuthChecking, setIsAuthChecking] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // Documents State
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
@@ -58,6 +60,8 @@ export default function DashboardPage() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [inputValue, setInputValue] = useState("");
   const [isSending, setIsSending] = useState(false);
+  // Goes up whenever another chat is opened, so replies that arrive late for the previous one are ignored.
+  const chatSession = useRef(0);
 
   // UI Views & Modals
   const [activeView, setActiveView] = useState<"chat" | "documents">("chat");
@@ -80,74 +84,57 @@ export default function DashboardPage() {
   }>({ open: false, answer: "", citations: [], loading: false });
 
   // 1. Initial Load & Authentication Verification
-  useEffect(() => {
-    async function initDashboard() {
-      const token = getAuthToken();
-      if (!token) {
-        router.push("/login");
-        return;
-      }
+  const loadDashboard = useCallback(async () => {
+    if (!getAuthToken()) {
+      router.push("/login");
+      return;
+    }
+    setLoadError(null);
 
-      try {
-        const [currentUser, docList, convList] = await Promise.all([
-          getCurrentUser(),
-          getDocumentsList(),
-          getConversationsList().catch(() => [] as Conversation[]),
-        ]);
+    try {
+      const [currentUser, docList, convList] = await Promise.all([
+        getCurrentUser(),
+        getDocumentsList(),
+        getConversationsList().catch(() => [] as Conversation[]),
+      ]);
 
-        setUser(currentUser);
-        setDocuments(docList);
-        setConversations(convList);
-        setIsAuthChecking(false);
-      } catch (err) {
-        console.error("Failed to initialize dashboard session:", err);
-        clearAuthToken();
+      setUser(currentUser);
+      setDocuments(docList);
+      setConversations(convList);
+      setIsAuthChecking(false);
+    } catch (err) {
+      console.error("Failed to initialize dashboard session:", err);
+      // apiFetch removes the token when the session has expired. Anything else is not a reason to sign out.
+      if (!getAuthToken()) {
         router.push("/login");
+      } else {
+        setLoadError(`Could not load your workspace. ${err instanceof Error ? err.message : ""}`);
       }
     }
-
-    initDashboard();
   }, [router]);
+
+  useEffect(() => {
+    loadDashboard();
+  }, [loadDashboard]);
 
   // 2. Targeted Document Processing Status Polling
   useEffect(() => {
-    const pendingDocs = documents.filter(
-      (d) => d.status === "UPLOADING" || d.status === "PROCESSING"
-    );
+    const pendingDocs = documents.filter((d) => d.status !== "READY" && d.status !== "FAILED");
     if (pendingDocs.length === 0) return;
 
-    const interval = setInterval(async () => {
-      try {
-        let hasChanges = false;
-        const updatedDocs = await Promise.all(
-          documents.map(async (doc) => {
-            if (doc.status === "UPLOADING" || doc.status === "PROCESSING") {
-              try {
-                const statusData = await getDocumentStatus(doc.id);
-                if (statusData.status !== doc.status) {
-                  hasChanges = true;
-                  return {
-                    ...doc,
-                    status: statusData.status,
-                    page_count: statusData.page_count,
-                    chunk_count: statusData.chunk_count,
-                    error_message: statusData.error_message,
-                  };
-                }
-              } catch (e) {
-                console.error(`Failed to poll status for doc ${doc.id}:`, e);
-              }
-            }
-            return doc;
-          })
-        );
-
-        if (hasChanges) {
-          setDocuments(updatedDocs);
+    const interval = setInterval(() => {
+      pendingDocs.forEach(async (doc) => {
+        try {
+          const { status, page_count, chunk_count, error_message } = await getDocumentStatus(doc.id);
+          if (status === doc.status) return;
+          // Update only this document: the list may have changed while the request was running.
+          setDocuments((prev) =>
+            prev.map((d) => (d.id === doc.id ? { ...d, status, page_count, chunk_count, error_message } : d))
+          );
+        } catch (e) {
+          console.error(`Failed to poll status for doc ${doc.id}:`, e);
         }
-      } catch (err) {
-        console.error("Polling error:", err);
-      }
+      });
     }, 2500);
 
     return () => clearInterval(interval);
@@ -212,6 +199,16 @@ export default function DashboardPage() {
     }
   }
 
+  async function handleRetryDocument(docId: string, e: MouseEvent) {
+    e.stopPropagation();
+    try {
+      const updated = await retryDocument(docId);
+      setDocuments((prev) => prev.map((d) => (d.id === docId ? updated : d)));
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Retry failed.");
+    }
+  }
+
   async function handleInspectDocument(doc: DocumentItem, e: MouseEvent) {
     e.stopPropagation();
     setInspectModal({ doc, chunks: [], loading: true });
@@ -242,6 +239,8 @@ export default function DashboardPage() {
 
   // Conversation Actions
   function handleNewChat() {
+    chatSession.current += 1;
+    setIsSending(false);
     setActiveConversationId(null);
     setMessages([]);
     setInputValue("");
@@ -250,17 +249,23 @@ export default function DashboardPage() {
 
   async function handleSelectConversation(convId: string) {
     if (convId === activeConversationId) return;
+    const session = (chatSession.current += 1);
+    setIsSending(false);
     setActiveConversationId(convId);
+    setMessages([]);
     setErrorMessage(null);
 
     try {
       const conv = await getConversationDetail(convId);
+      if (session !== chatSession.current) return;
       setMessages(conv.messages || []);
       if (conv.selected_document_ids) {
         setSelectedDocIds(conv.selected_document_ids);
       }
     } catch (err) {
       console.error("Failed to fetch conversation:", err);
+      if (session !== chatSession.current) return;
+      setActiveConversationId(null); // so that clicking it again retries
       setErrorMessage("Could not load selected conversation.");
     }
   }
@@ -284,6 +289,7 @@ export default function DashboardPage() {
     const query = customQuery ?? inputValue;
     if (!query.trim() || isSending) return;
 
+    const session = chatSession.current;
     const userMessage: Message = {
       id: `temp-${Date.now()}`,
       conversation_id: activeConversationId || "temp",
@@ -302,23 +308,28 @@ export default function DashboardPage() {
       const assistantMessage = await sendChatMessage(
         query,
         activeConversationId || undefined,
-        selectedDocIds.length > 0 ? selectedDocIds : undefined
+        selectedDocIds
       );
 
-      setMessages((prev) => [...prev, assistantMessage]);
-
-      // If this was a new conversation, update activeConversationId and list
-      if (!activeConversationId && assistantMessage.conversation_id) {
-        setActiveConversationId(assistantMessage.conversation_id);
+      // If this was a new conversation, show it in the list
+      if (!activeConversationId) {
         getConversationsList()
           .then((list) => setConversations(list))
           .catch(() => {});
       }
+      if (session !== chatSession.current) return;
+
+      setMessages((prev) => [...prev, assistantMessage]);
+      setActiveConversationId(assistantMessage.conversation_id);
     } catch (err) {
+      if (session !== chatSession.current) return;
       const msg = err instanceof Error ? err.message : "Failed to generate answer.";
       setErrorMessage(msg);
+      // Nothing was saved, so give the question back instead of showing it as sent.
+      setMessages((prev) => prev.filter((m) => m.id !== userMessage.id));
+      setInputValue(query);
     } finally {
-      setIsSending(false);
+      if (session === chatSession.current) setIsSending(false);
     }
   }
 
@@ -326,6 +337,10 @@ export default function DashboardPage() {
   async function handleCompareDocuments() {
     if (selectedDocIds.length < 2) {
       setErrorMessage("Please select at least 2 documents to compare.");
+      return;
+    }
+    if (selectedDocIds.length > 20) {
+      setErrorMessage("Please select at most 20 documents to compare.");
       return;
     }
 
@@ -364,6 +379,19 @@ export default function DashboardPage() {
   function handleLogout() {
     clearAuthToken();
     router.push("/login");
+  }
+
+  if (loadError) {
+    return (
+      <div className="min-h-screen bg-[#fafafa] flex items-center justify-center p-4">
+        <div className="w-full max-w-md space-y-3 text-center">
+          <ErrorState message={loadError} onRetry={loadDashboard} />
+          <button type="button" onClick={handleLogout} className="text-xs font-medium text-[#777] hover:text-[#171717]">
+            Sign out
+          </button>
+        </div>
+      </div>
+    );
   }
 
   if (isAuthChecking) {
@@ -488,6 +516,7 @@ export default function DashboardPage() {
               onCompare={handleCompareDocuments}
               onInspect={handleInspectDocument}
               onDelete={handleDeleteDocument}
+              onRetry={handleRetryDocument}
             />
           </div>
         ) : (

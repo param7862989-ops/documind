@@ -89,10 +89,9 @@ class LocalStorageService(BaseStorageService):
                 parent_dir = os.path.dirname(storage_path)
                 if os.path.exists(parent_dir) and not os.listdir(parent_dir):
                     os.rmdir(parent_dir)
-                return True
-            except Exception:
+            except OSError:
                 return False
-        return False
+        return True  # also when the file was already gone
 
 
 class S3StorageService(BaseStorageService):
@@ -310,15 +309,24 @@ class SupabaseStorageService(BaseStorageService):
         try:
             with httpx.Client(timeout=self.timeout) as client:
                 resp = client.delete(url, headers=self.headers)
-                return resp.status_code in (200, 204, 404)
+                # Supabase reports a missing file as status 400 with "statusCode": "404" in the body.
+                return resp.status_code in (200, 204, 404) or (resp.status_code == 400 and '"404"' in resp.text)
         except Exception:
             return False
 
 
 def get_storage_service() -> BaseStorageService:
+    """
+    Returns the configured storage. Raises when it is not fully configured: falling back to local
+    disk would lose every upload on hosts that wipe the disk on redeploy.
+    """
     provider = settings.STORAGE_PROVIDER.lower()
-    if provider in ("supabase", "supabase_storage") and settings.SUPABASE_URL and settings.SUPABASE_SERVICE_ROLE_KEY:
+    if provider in ("supabase", "supabase_storage"):
         return SupabaseStorageService()
-    if provider in ("s3", "r2", "cloudflare") and settings.S3_ACCESS_KEY:
+    if provider in ("s3", "r2", "cloudflare"):
+        if not settings.S3_ACCESS_KEY or not settings.S3_SECRET_KEY:
+            raise ValueError(f"STORAGE_PROVIDER={provider} requires S3_ACCESS_KEY and S3_SECRET_KEY to be configured.")
         return S3StorageService()
-    return LocalStorageService()
+    if provider == "local":
+        return LocalStorageService()
+    raise ValueError(f"Unknown STORAGE_PROVIDER '{provider}'. Use 'local', 'supabase' or 's3'.")

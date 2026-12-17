@@ -12,7 +12,7 @@ DocuMind is an enterprise-ready, independently deployable AI Document Intelligen
                                          ▼
                      ┌───────────────────────────────────────┐
                      │          Next.js Frontend UI          │
-                     │  (Next.js 14, TypeScript, Tailwind)   │
+                     │  (Next.js 15, TypeScript, Tailwind)   │
                      └───────────────────┬───────────────────┘
                                          │ REST API + Bearer JWT
                                          ▼
@@ -43,10 +43,10 @@ DocuMind is an enterprise-ready, independently deployable AI Document Intelligen
    - **Scanned PDFs & Images**: Optical Character Recognition (OCR) via `pytesseract` and `Pillow`.
    - **Word Documents (`.docx`)**: Heading, paragraph, and table extraction with section tracking.
    - **Plain Text (`.txt`)**: Clean UTF-8 streaming ingestion.
-   - **File Validation**: Content-type magic-byte inspection, file size limits (50 MB default), and SHA-256 deduplication.
+   - **File Validation**: Content-type magic-byte inspection, file size limits (50 MB default), and a SHA-256 checksum per file.
 
 2. **First-Class AI Provider Abstraction (Google Gemini & OpenAI)**:
-   - **Google Gemini**: Native integration using official `google-genai` SDK (`gemini-2.5-flash`, `gemini-embedding-2`).
+   - **Google Gemini**: Native integration using official `google-genai` SDK (`gemini-3.5-flash-lite`, `gemini-embedding-2`).
    - **1536-Dimensional Embeddings**: Configured with 1536 output dimensions matching PostgreSQL pgvector schema.
    - **OpenAI Compatibility**: Full support for `gpt-4o-mini` and `text-embedding-3-small`.
    - **Zero-External Fallback**: Deterministic local semantic embedding for offline test runners.
@@ -54,7 +54,7 @@ DocuMind is an enterprise-ready, independently deployable AI Document Intelligen
 3. **Retrieval-Augmented Generation (RAG) & Grounding**:
    - PostgreSQL `pgvector` HNSW cosine similarity vector index.
    - Hybrid lexical + semantic ranking with configurable similarity thresholding.
-   - Prompt injection sanitization: isolates document excerpts between strict untrusted boundary tags.
+   - Prompt injection defense: document excerpts sit between boundary markers that documents cannot forge, and the model is told to treat them as data.
    - Inline page and section citations: `[Document Title, Page X]`.
    - Deterministic refusal when source evidence is missing or insufficient.
 
@@ -64,7 +64,7 @@ DocuMind is an enterprise-ready, independently deployable AI Document Intelligen
 
 5. **Observability, Guardrails & Security**:
    - Structured JSON logging with `X-Request-ID` distributed tracing.
-   - Sliding-window in-memory rate limiting and daily AI usage quota protection.
+   - Sliding-window in-memory rate limiting (per server process) and a daily AI usage quota kept in the database.
    - Per-user document ownership and tenant isolation.
    - Strong password validation and bcrypt hashing.
    - Full CORS and HTTP security headers (`nosniff`, `DENY` clickjacking, strict referrer).
@@ -75,13 +75,13 @@ DocuMind is an enterprise-ready, independently deployable AI Document Intelligen
 
 | Layer | Technologies |
 | :--- | :--- |
-| **Frontend** | Next.js 14 (App Router), React 18, TypeScript, Tailwind CSS, Lucide Icons, Vitest |
+| **Frontend** | Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, Lucide Icons, Vitest |
 | **Backend** | Python 3.11+, FastAPI, Pydantic v2, SQLAlchemy 2.0, Alembic, Uvicorn |
 | **Database** | PostgreSQL 16 with `pgvector` (HNSW indexing) / SQLite for local offline testing |
 | **Storage** | S3-Compatible Cloud Object Storage (AWS S3, Cloudflare R2, MinIO, Local Disk) |
-| **AI / LLM** | Google Gemini (`gemini-2.5-flash`, `gemini-embedding-2`) / OpenAI (`gpt-4o-mini`, `text-embedding-3-small`) |
+| **AI / LLM** | Google Gemini (`gemini-3.5-flash-lite`, `gemini-embedding-2`) / OpenAI (`gpt-4o-mini`, `text-embedding-3-small`) |
 | **OCR & Parsing**| `pypdf`, `pdfplumber`, `python-docx`, `pytesseract`, `Pillow` |
-| **DevOps & CI** | Multi-stage Dockerfiles, Docker Compose, GitHub Actions CI/CD |
+| **DevOps & CI** | Dockerfiles, Docker Compose, GitHub Actions CI/CD |
 
 ---
 
@@ -100,6 +100,7 @@ LOG_LEVEL=INFO
 SECRET_KEY=documind_local_development_jwt_secret_key_987654321
 ACCESS_TOKEN_EXPIRE_MINUTES=1440
 RATE_LIMITING_ENABLED=true
+TRUSTED_PROXY_COUNT=1                  # 0 if the app is reachable directly
 BACKEND_CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
 
 # Database
@@ -110,7 +111,7 @@ AI_PROVIDER=gemini
 
 # Google Gemini Configuration (Official Google GenAI SDK)
 GEMINI_API_KEY=
-GEMINI_MODEL=gemini-2.5-flash
+GEMINI_MODEL=gemini-3.5-flash-lite
 GEMINI_EMBEDDING_MODEL=gemini-embedding-2
 
 # OpenAI Configuration (Compatibility)
@@ -123,7 +124,7 @@ EMBEDDING_MODEL=gemini-embedding-2
 EMBEDDING_DIMENSION=1536
 AI_QUOTA_PER_USER_DAILY=200
 
-# Storage ("local" or "s3")
+# Storage ("local", "supabase" or "s3")
 STORAGE_PROVIDER=local
 LOCAL_STORAGE_DIR=./storage/uploads
 MAX_FILE_SIZE_MB=50
@@ -152,8 +153,9 @@ NEXT_PUBLIC_API_URL=http://localhost:8000/api/v1
 
 ### 1. Run with Docker Compose
 ```bash
-docker-compose up --build
+GEMINI_API_KEY=your-key docker-compose up --build
 ```
+The key can also live in a `.env` file next to `docker-compose.yml` or in `backend/.env`. Without a key the app runs in offline mode with simple extractive answers. Database migrations run when the backend starts.
 - Frontend UI: `http://localhost:3000`
 - Backend REST API: `http://localhost:8000`
 - Interactive Swagger Docs: `http://localhost:8000/api/v1/docs`
@@ -174,7 +176,8 @@ python scripts/verify_gemini.py
 cd backend
 pytest tests/ -v
 ```
-- **50 passing tests** verifying:
+- Dependency versions are pinned in `requirements.txt`, which is generated from `requirements.in`.
+- Uses a throwaway SQLite database and no API keys. To test against PostgreSQL, run `alembic upgrade head` on an empty database and set `TEST_DATABASE_URL`. The suite verifies:
   - Google Gemini LLM & 1536-dimensional Embedding Provider Suite
   - Authentication, Registration, and JWT Security
   - Document Upload, Magic-Byte Validation, and Ingestion Lifecycle
@@ -191,7 +194,7 @@ pytest tests/ -v
 ### Frontend Automated Tests & Build
 ```bash
 cd frontend
-npm test           # Runs Vitest unit & component test suite (10/10 passed)
+npm test           # Runs Vitest unit & component test suite
 npm run lint       # Runs ESLint checks (0 warnings/errors)
 npx tsc --noEmit   # Runs TypeScript strict typecheck (0 errors)
 npm run build      # Produces standalone production Next.js build

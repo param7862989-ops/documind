@@ -1,5 +1,5 @@
 import React, { MouseEvent } from "react";
-import { FileText, Eye, Trash2, CheckSquare, Square, Layers } from "lucide-react";
+import { FileText, Eye, Trash2, CheckSquare, Square, Layers, RefreshCw } from "lucide-react";
 import { DocumentItem } from "@/lib/api";
 import { StatusIndicator } from "../common/StatusIndicator";
 
@@ -9,6 +9,7 @@ interface DocumentCardProps {
   onSelect: () => void;
   onInspect: (e: MouseEvent) => void;
   onDelete: (e: MouseEvent) => void;
+  onRetry: (e: MouseEvent) => void;
 }
 
 export function DocumentCard({
@@ -17,6 +18,7 @@ export function DocumentCard({
   onSelect,
   onInspect,
   onDelete,
+  onRetry,
 }: DocumentCardProps) {
   const formattedSize =
     document.file_size > 1024 * 1024
@@ -95,6 +97,10 @@ export function DocumentCard({
             <span>·</span>
             <span>{formattedDate}</span>
           </div>
+
+          {document.status === "FAILED" && document.error_message && (
+            <p className="mt-1 text-[11px] text-rose-700">{document.error_message}</p>
+          )}
         </div>
       </div>
 
@@ -102,6 +108,18 @@ export function DocumentCard({
         <StatusIndicator status={document.status} />
 
         <div className="flex items-center gap-1 opacity-80 group-hover:opacity-100 transition">
+          {document.status === "FAILED" && (
+            <button
+              type="button"
+              onClick={onRetry}
+              title="Retry processing"
+              aria-label={`Retry ${document.original_filename}`}
+              className="rounded-lg p-2 text-[#777] hover:bg-[#eee] hover:text-[#171717] transition"
+            >
+              <RefreshCw className="h-4 w-4" />
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onInspect}

@@ -1,4 +1,5 @@
 import io
+import shutil
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw
@@ -59,7 +60,7 @@ def create_sample_image_bytes() -> bytes:
     draw = ImageDraw.Draw(img)
     draw.text((10, 30), "DocuMind OCR", fill=(0, 0, 0))
     buf = io.BytesIO()
-    img.save(buf, format="PNG")
+    img.resize((1000, 400)).save(buf, format="PNG")  # the default font is too small for OCR
     return buf.getvalue()
 
 
@@ -147,6 +148,7 @@ def test_upload_and_process_pdf_document():
     assert status_resp.json()["status"] == "READY"
 
 
+@pytest.mark.skipif(not shutil.which("tesseract"), reason="tesseract is not installed")
 def test_upload_and_process_image_ocr():
     headers = get_authenticated_user_headers("img_tester@documind.ai")
     img_bytes = create_sample_image_bytes()

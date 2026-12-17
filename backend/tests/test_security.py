@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 import pytest
 from fastapi.testclient import TestClient
-from jose import jwt
+import jwt
 
 from app.main import app
 from app.config import settings, Settings
@@ -89,6 +89,15 @@ def test_token_expiration():
     res = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {expired_jwt}"})
     assert res.status_code == 401
     assert "expired" in res.json()["detail"].lower()
+
+
+@pytest.mark.parametrize("token", [
+    jwt.encode({"sub": "u"}, None, algorithm="none"),
+    jwt.encode({"sub": "u"}, "another-key-that-is-32-characters-long", algorithm="HS256"),
+    jwt.encode({"iat": 1}, settings.SECRET_KEY, algorithm="HS256"),
+], ids=["unsigned", "wrong-key", "no-subject"])
+def test_forged_tokens_are_rejected(token):
+    assert client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"}).status_code == 401
 
 
 def test_cross_user_document_isolation():

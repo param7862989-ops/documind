@@ -1,6 +1,5 @@
 import logging
-import os
-from sqlalchemy.orm import Session
+from concurrent.futures import ThreadPoolExecutor
 
 from app.core.database import SessionLocal
 from app.models.document import Document, DocumentChunk, DocumentStatus
@@ -11,6 +10,8 @@ from app.services.embeddings import EmbeddingService
 
 logger = logging.getLogger(__name__)
 
+MAX_PROCESSING_ATTEMPTS = 3
+
 
 class IngestionPipeline:
     def __init__(self):
@@ -18,103 +19,119 @@ class IngestionPipeline:
         self.extractor = DocumentExtractor()
         self.chunker = DocumentChunker()
         self.embedding_service = EmbeddingService()
+        # Own threads: text recognition is slow and must not use up the threads that answer requests.
+        # shortcut: in-process queue, use a job queue when the API runs on several instances
+        self._executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ingestion")
+
+    def submit(self, document_id: str):
+        """Queues a document for processing in the background."""
+        self._executor.submit(self.process_document, document_id)
+
+    def stop(self):
+        """Drops queued work. Those documents are still QUEUED and are picked up at the next start."""
+        self._executor.shutdown(wait=False, cancel_futures=True)
+
+    def resume_unfinished(self):
+        """Queues documents whose processing was cut off by a restart."""
+        with SessionLocal() as db:
+            unfinished = db.query(Document).filter(
+                Document.status.in_([DocumentStatus.QUEUED, DocumentStatus.PROCESSING])
+            )
+            given_up = unfinished.filter(Document.processing_attempts >= MAX_PROCESSING_ATTEMPTS).update(
+                {
+                    "status": DocumentStatus.FAILED,
+                    "error_message": "Processing was interrupted several times. Please retry.",
+                },
+                synchronize_session=False,
+            )
+            db.commit()
+            document_ids = [doc.id for doc in unfinished.order_by(Document.created_at)]
+        for document_id in document_ids:
+            self.submit(document_id)
+        if document_ids or given_up:
+            logger.info("Resumed %d unfinished documents, gave up on %d.", len(document_ids), given_up)
 
     def process_document(self, document_id: str):
         """
         Executes idempotent background ingestion:
         1. Sets document status to PROCESSING.
-        2. Retrieves document and reads file from storage abstraction.
-        3. Extracts structured text with page/section preservation and OCR fallback.
-        4. Cleans text and splits into bounded semantic chunks with overlap.
-        5. Generates 1536-dim vector embeddings.
-        6. Cleans previous chunks (safe retry) and persists new chunks in a single transaction.
-        7. Marks document as READY or FAILED.
+        2. Reads the file from storage, extracts text (with OCR fallback), splits it into chunks
+           and computes embeddings, without holding a database connection.
+        3. Replaces the previous chunks and marks the document READY in one transaction.
+        Any failure marks the document FAILED and keeps the previous chunks.
         """
-        db: Session = SessionLocal()
+        problem = "Processing could not start."  # shown to the user, details go to the log
         try:
-            doc = db.query(Document).filter(Document.id == document_id).first()
-            if not doc:
-                logger.error("Document %s not found for background ingestion.", document_id)
-                return
+            with SessionLocal() as db:
+                doc = db.get(Document, document_id)
+                if not doc:
+                    logger.error("Document %s not found for background ingestion.", document_id)
+                    return
+                doc.status = DocumentStatus.PROCESSING
+                doc.processing_attempts += 1
+                storage_path, filename, title = doc.storage_path, doc.original_filename, doc.title
+                db.commit()
 
-            # Update status to PROCESSING
-            doc.status = DocumentStatus.PROCESSING
-            db.commit()
+            problem = "The stored file could not be loaded."
+            file_bytes = self.storage.get_file(storage_path)
 
-            # Read file bytes from storage
-            file_bytes = self.storage.get_file(doc.storage_path)
-
-            # Extract pages / sections
-            pages_data, total_pages = self.extractor.extract_text_from_file(
-                file_bytes, doc.original_filename
-            )
-
-            doc.page_count = total_pages
-
-            # Chunk document pages
+            problem = "The file could not be read. It may be damaged or password protected."
+            pages_data, total_pages = self.extractor.extract_text_from_file(file_bytes, filename)
             chunk_dicts = self.chunker.chunk_pages(
                 pages_data=pages_data,
-                document_id=doc.id,
-                document_title=doc.title,
+                document_id=document_id,
+                document_title=title,
             )
 
-            if not chunk_dicts:
-                # Document has no extractable text
-                doc.status = DocumentStatus.READY
-                doc.chunk_count = 0
-                doc.error_message = None
-                db.commit()
-                logger.info("Document %s (%s) processed with 0 chunks.", doc.title, doc.id)
+            problem = "The AI service could not index this document."
+            embeddings = self.embedding_service.get_embeddings([c["text_content"] for c in chunk_dicts])
+
+            problem = "The result could not be saved."
+            self._save_result(document_id, total_pages, chunk_dicts, embeddings)
+
+        except Exception as e:
+            logger.exception("Document processing failed for %s: %s", document_id, e)
+            try:
+                with SessionLocal() as db:
+                    db.query(Document).filter(Document.id == document_id).update(
+                        {"status": DocumentStatus.FAILED, "error_message": f"{problem} Please retry or upload it again."}
+                    )
+                    db.commit()
+            except Exception as update_err:
+                logger.error("Failed to update document status to FAILED: %s", update_err)
+
+    def _save_result(self, document_id, total_pages, chunk_dicts, embeddings):
+        with SessionLocal() as db:
+            # The lock makes overlapping runs replace each other's chunks instead of adding to them.
+            doc = db.query(Document).filter(Document.id == document_id).with_for_update().first()
+            if not doc:
+                logger.info("Document %s was deleted while it was processed.", document_id)
                 return
 
-            # Batch compute vector embeddings
-            texts_to_embed = [c["text_content"] for c in chunk_dicts]
-            embeddings = self.embedding_service.get_embeddings(texts_to_embed)
-
-            # Atomic transaction: delete existing chunks (idempotent retry) & insert fresh chunks
-            db.query(DocumentChunk).filter(DocumentChunk.document_id == doc.id).delete()
-
-            for idx, c_dict in enumerate(chunk_dicts):
-                embedding = embeddings[idx] if idx < len(embeddings) else None
-                chunk = DocumentChunk(
-                    document_id=doc.id,
+            db.query(DocumentChunk).filter(DocumentChunk.document_id == document_id).delete()
+            for c_dict, embedding in zip(chunk_dicts, embeddings, strict=True):
+                db.add(DocumentChunk(
+                    document_id=document_id,
                     chunk_index=c_dict["chunk_index"],
                     page_number=c_dict["page_number"],
                     section_title=c_dict["section_title"],
                     text_content=c_dict["text_content"],
                     embedding=embedding,
                     chunk_metadata=c_dict["chunk_metadata"],
-                )
-                db.add(chunk)
+                ))
 
+            doc.page_count = total_pages
             doc.chunk_count = len(chunk_dicts)
-            doc.status = DocumentStatus.READY
-            doc.error_message = None
+            doc.processing_attempts = 0
+            if chunk_dicts:
+                doc.status = DocumentStatus.READY
+                doc.error_message = None
+            else:
+                # Say so: a READY document that can never be found looks like a broken search.
+                doc.status = DocumentStatus.FAILED
+                doc.error_message = "No readable text was found in this document."
             db.commit()
-            logger.info(
-                "Successfully processed document '%s' (ID: %s) with %d chunks.",
-                doc.title,
-                doc.id,
-                len(chunk_dicts)
-            )
-
-        except Exception as e:
-            logger.exception("Document processing failed for %s: %s", document_id, e)
-            db.rollback()
-            try:
-                doc = db.query(Document).filter(Document.id == document_id).first()
-                if doc:
-                    doc.status = DocumentStatus.FAILED
-                    # Clean user-facing error message without raw tracebacks
-                    error_str = str(e)
-                    if len(error_str) > 200:
-                        error_str = error_str[:197] + "..."
-                    doc.error_message = f"Processing error: {error_str}"
-                    db.commit()
-            except Exception as update_err:
-                logger.error("Failed to update document status to FAILED: %s", update_err)
-        finally:
-            db.close()
+            logger.info("Processed document %s: %s with %d chunks.", document_id, doc.status.value, len(chunk_dicts))
 
 
 ingestion_pipeline = IngestionPipeline()

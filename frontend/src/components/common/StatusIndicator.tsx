@@ -38,6 +38,18 @@ export function StatusIndicator({
         </span>
       );
 
+    case "QUEUED":
+      return (
+        <span
+          className={`inline-flex items-center gap-1.5 text-xs font-medium text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200/60 ${className}`}
+          role="status"
+          aria-label="Document status: Queued"
+        >
+          <Clock className="w-3 h-3 text-blue-600" />
+          {showText && <span>Queued</span>}
+        </span>
+      );
+
     case "UPLOADING":
       return (
         <span

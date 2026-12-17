@@ -4,6 +4,7 @@ from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Optional
 
 from app.config import settings
+from app.services.gemini import create_gemini_client
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +41,7 @@ class BaseLLMProvider(ABC):
 class GeminiLLMProvider(BaseLLMProvider):
     """Official Google GenAI SDK provider for Gemini models."""
 
-    def __init__(self, api_key: str, model: str = "gemini-2.5-flash"):
+    def __init__(self, api_key: str, model: str = "gemini-3.5-flash-lite"):
         self.api_key = api_key
         self.model = model
 
@@ -61,10 +62,9 @@ class GeminiLLMProvider(BaseLLMProvider):
 
         start_time = time.time()
         try:
-            from google import genai
             from google.genai import types
 
-            client = genai.Client(api_key=self.api_key)
+            client = create_gemini_client(self.api_key)
 
             # Build multi-turn content items preserving conversation context
             contents = []
@@ -89,46 +89,14 @@ class GeminiLLMProvider(BaseLLMProvider):
                 )
             )
 
-            config = types.GenerateContentConfig(
-                system_instruction=system_prompt,
-                temperature=temperature,
+            # temperature is not passed on: Gemini 3.5 and later ignore it and future models reject it.
+            config = types.GenerateContentConfig(system_instruction=system_prompt)
+
+            response = client.models.generate_content(
+                model=self.model,
+                contents=contents,
+                config=config,
             )
-
-            response = None
-            used_model = self.model
-            candidate_models = [self.model]
-            for alt in [
-                "gemini-3.5-flash-lite",
-                "gemini-3.5-flash",
-                "gemini-3.8-flash",
-                "gemini-3.6-flash",
-                "gemini-3.7-flash",
-                "gemini-flash-latest",
-                "gemini-2.5-flash",
-            ]:
-                if alt not in candidate_models:
-                    candidate_models.append(alt)
-
-            last_err = None
-            for m in candidate_models:
-                try:
-                    response = client.models.generate_content(
-                        model=m,
-                        contents=contents,
-                        config=config,
-                    )
-                    used_model = m
-                    break
-                except Exception as ex:
-                    last_err = ex
-                    err_msg = str(ex)
-                    if any(k in err_msg for k in ("404", "NOT_FOUND", "not found", "503", "UNAVAILABLE", "high demand", "429", "RESOURCE_EXHAUSTED")):
-                        logger.warning("Gemini model %s returned transient error (%s). Trying fallback candidate...", m, ex)
-                        continue
-                    raise
-
-            if response is None and last_err:
-                raise last_err
 
             answer = response.text or ""
             latency_ms = round((time.time() - start_time) * 1000, 2)
@@ -143,7 +111,7 @@ class GeminiLLMProvider(BaseLLMProvider):
                 "answer": answer,
                 "token_count": token_count,
                 "latency_ms": latency_ms,
-                "model": used_model,
+                "model": self.model,
             }
 
         except Exception as e:
@@ -176,7 +144,7 @@ class OpenAILLMProvider(BaseLLMProvider):
         start_time = time.time()
         try:
             from openai import OpenAI
-            client = OpenAI(api_key=self.api_key)
+            client = OpenAI(api_key=self.api_key, timeout=settings.AI_TIMEOUT_SECONDS)
 
             messages = [{"role": "system", "content": system_prompt}]
             if conversation_history:
@@ -217,7 +185,7 @@ class DeterministicFallbackLLMProvider(BaseLLMProvider):
     Does NOT fabricate external facts; formats citations and evidence from provided context blocks.
     """
 
-    def __init__(self, model_name: str = "grounded-deterministic-engine"):
+    def __init__(self, model_name: str = "offline-fallback"):
         self.model_name = model_name
 
     def get_model_name(self) -> str:
@@ -247,7 +215,9 @@ class DeterministicFallbackLLMProvider(BaseLLMProvider):
             
             page_info = f", Page {page_num}" if page_num else ""
             section_info = f", Section: {section}" if section else ""
-            excerpt = body[:280] + ("..." if len(body) > 280 else "")
+            from app.services.rag import rag_service
+            question = user_prompt.rsplit("USER QUESTION:\n", 1)[-1]
+            excerpt = rag_service._extract_best_excerpt(body, question)
 
             answer = (
                 f"Based on **{doc_name}**{page_info}{section_info}:\n\n"

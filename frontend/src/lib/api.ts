@@ -56,7 +56,10 @@ async function apiFetch<T>(
     try {
       const errJson = await res.json();
       if (errJson.detail) {
-        errorDetail = typeof errJson.detail === "string" ? errJson.detail : JSON.stringify(errJson.detail);
+        // Validation errors (422) come as a list with one message per field.
+        errorDetail = Array.isArray(errJson.detail)
+          ? errJson.detail.map((d: { msg: string }) => d.msg).join(". ")
+          : typeof errJson.detail === "string" ? errJson.detail : JSON.stringify(errJson.detail);
       }
     } catch {
       // ignore
@@ -94,7 +97,7 @@ export interface AuthResponse {
   user: User;
 }
 
-export type DocumentStatus = "UPLOADING" | "PROCESSING" | "READY" | "FAILED";
+export type DocumentStatus = "UPLOADING" | "QUEUED" | "PROCESSING" | "READY" | "FAILED";
 
 export interface DocumentItem {
   id: string;
@@ -200,6 +203,10 @@ export async function getDocumentStatus(id: string): Promise<{ status: DocumentS
 
 export async function getDocumentChunks(id: string): Promise<DocumentChunk[]> {
   return await apiFetch<DocumentChunk[]>(`/documents/${id}/chunks`);
+}
+
+export async function retryDocument(id: string): Promise<DocumentItem> {
+  return await apiFetch<DocumentItem>(`/documents/${id}/retry`, { method: "POST" });
 }
 
 export async function deleteDocumentItem(id: string): Promise<void> {

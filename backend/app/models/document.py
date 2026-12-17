@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, timezone
 from enum import Enum
-from sqlalchemy import Column, String, Integer, BigInteger, DateTime, ForeignKey, Text, JSON, Enum as SQLEnum
+from sqlalchemy import Column, String, Integer, BigInteger, DateTime, ForeignKey, Text, JSON, Index, Enum as SQLEnum
 from sqlalchemy.orm import relationship
 from sqlalchemy.types import TypeDecorator, Text as SA_Text
 from pgvector.sqlalchemy import Vector as PGVector
@@ -68,6 +68,8 @@ class Document(Base):
     content_hash = Column(String(64), nullable=True, index=True)  # SHA-256 checksum
     status = Column(SQLEnum(DocumentStatus), default=DocumentStatus.QUEUED, nullable=False, index=True)
     error_message = Column(Text, nullable=True)
+    # Starts since the last success or manual retry. Stops a file that crashes the server from looping.
+    processing_attempts = Column(Integer, default=0, server_default="0", nullable=False)
     page_count = Column(Integer, default=0, nullable=False)
     chunk_count = Column(Integer, default=0, nullable=False)
     doc_metadata = Column(JSON, default=dict, nullable=False)
@@ -81,6 +83,14 @@ class Document(Base):
 
 class DocumentChunk(Base):
     __tablename__ = "document_chunks"
+    __table_args__ = (
+        Index(
+            "ix_document_chunks_embedding_hnsw",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+        ).ddl_if(dialect="postgresql"),
+    )
 
     id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     document_id = Column(String(36), ForeignKey("documents.id", ondelete="CASCADE"), nullable=False, index=True)

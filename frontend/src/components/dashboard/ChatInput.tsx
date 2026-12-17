@@ -11,7 +11,7 @@ interface ChatInputProps {
   onInputChange: (val: string) => void;
   onSend: () => void;
   onRemoveDoc: (id: string) => void;
-  inputRef?: React.RefObject<HTMLInputElement>;
+  inputRef?: React.RefObject<HTMLInputElement | null>;
   className?: string;
 }
 
@@ -74,6 +74,7 @@ export function ChatInput({
             ref={activeInputRef}
             type="text"
             value={inputValue}
+            maxLength={8000}
             onChange={(e) => onInputChange(e.target.value)}
             disabled={!hasDocuments || isSending}
             placeholder={

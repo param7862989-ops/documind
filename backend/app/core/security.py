@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from typing import Any, Union, Optional
-from jose import jwt
 import bcrypt
+import jwt
 from app.config import settings
 
 

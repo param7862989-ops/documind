@@ -144,6 +144,7 @@ describe("DocuMind Frontend Component Suite", () => {
         onSelect={onSelect}
         onInspect={onInspect}
         onDelete={onDelete}
+        onRetry={vi.fn()}
       />
     );
 
@@ -170,6 +171,7 @@ describe("DocuMind Frontend Component Suite", () => {
         onCompare={onCompare}
         onInspect={vi.fn()}
         onDelete={vi.fn()}
+        onRetry={vi.fn()}
       />
     );
 

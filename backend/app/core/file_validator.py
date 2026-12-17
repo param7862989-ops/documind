@@ -8,7 +8,6 @@ from fastapi import HTTPException, UploadFile, status
 ALLOWED_EXTENSIONS: Set[str] = {
     ".pdf",
     ".docx",
-    ".doc",
     ".txt",
     ".md",
     ".png",
@@ -54,10 +53,6 @@ def verify_magic_bytes(header: bytes, ext: str, full_content: bytes) -> bool:
                 )
         except Exception:
             return False
-
-    elif ext == ".doc":
-        # Legacy Word OLE Compound Document or ZIP
-        return header.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1") or header.startswith(b"PK\x03\x04")
 
     elif ext == ".png":
         return header.startswith(b"\x89PNG\r\n\x1a\n")
@@ -154,5 +149,6 @@ async def validate_uploaded_file(
             detail=f"Invalid file content: The uploaded file's binary signature does not match claimed '{ext}' extension."
         )
 
+    safe_filename = safe_filename[:-len(ext)][:255 - len(ext)] + ext  # database column limit
     file_type = ext.lstrip(".")
     return content_bytes, safe_filename, file_type, content_hash
