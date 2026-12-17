@@ -13,8 +13,8 @@ from app.schemas.chat import (
     MessageCreate,
     MessageResponse,
     ConversationResponse,
+    ConversationSummary,
     CompareRequest,
-    Citation,
 )
 from app.api.deps import get_current_active_user
 from app.services.rag import rag_service
@@ -148,7 +148,7 @@ def send_chat_message(
     return assistant_msg
 
 
-@router.get("/conversations", response_model=List[ConversationResponse])
+@router.get("/conversations", response_model=List[ConversationSummary])
 def list_conversations(
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=100),

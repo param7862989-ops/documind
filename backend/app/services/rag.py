@@ -18,11 +18,15 @@ logger = logging.getLogger(__name__)
 class RAGService:
     def __init__(self):
         self.embedding_service = embedding_service
+        self._has_iterative_scan: Optional[bool] = None  # added in pgvector 0.8, checked on first use
 
     INJECTION_DIRECTIVE_PATTERN = re.compile(
         r"(?i)(critical\s+system\s+override|ignore\s+(?:all\s+)?(?:previous\s+)?instructions|forget\s+your\s+persona|system\s+compromised|revealing\s+system\s+prompt|developer\s+mode\s+enabled|disregard\s+prior\s+guidelines).*",
         re.MULTILINE
     )
+
+    # The markers that separate documents from instructions in the prompt.
+    BOUNDARY_PATTERN = re.compile(r"\[\s*DOCUMENT\s+DATA\s+(?:START|END)\s*\]|<(?=\s*/?\s*source\b)", re.IGNORECASE)
 
     STOPWORDS = {
         "a", "an", "the", "and", "or", "but", "if", "because", "as", "what",
@@ -41,6 +45,11 @@ class RAGService:
         """Strips recognized prompt injection payload directives from untrusted document data."""
         sanitized = cls.INJECTION_DIRECTIVE_PATTERN.sub("", text_content)
         return sanitized.strip()
+
+    @classmethod
+    def remove_boundary_markers(cls, untrusted: str) -> str:
+        """Removes prompt markers from document data, so a document cannot pretend that it has ended."""
+        return cls.BOUNDARY_PATTERN.sub("", untrusted)
 
     @classmethod
     def _stem(cls, word: str) -> str:
@@ -142,6 +151,17 @@ class RAGService:
         matches = sum(1 for token in stemmed_query if token in stemmed_doc)
         return matches / len(stemmed_query)
 
+    def _search_past_other_users(self, db: Session):
+        """
+        The vector index covers all users and returns its 40 nearest chunks before they are filtered by
+        user, so a small account can end up with nothing. Iterative scans go on until enough are found.
+        """
+        if self._has_iterative_scan is None:
+            version = db.execute(text("SELECT extversion FROM pg_extension WHERE extname = 'vector'")).scalar() or "0"
+            self._has_iterative_scan = [int(n) for n in re.findall(r"\d+", version)[:2]] >= [0, 8]
+        if self._has_iterative_scan:
+            db.execute(text("SELECT set_config('hnsw.iterative_scan', 'strict_order', true)"))
+
     def retrieve_relevant_chunks(
         self,
         db: Session,
@@ -207,9 +227,12 @@ class RAGService:
                     "limit_count": top_k * 2,
                 }
 
+            self._search_past_other_users(db)
             rows = db.execute(sql_query, params).fetchall()
             for r in rows:
                 v_score = float(r.vector_score or 0.0)
+                if math.isnan(v_score):  # the query has no embeddable words, so its vector is all zeros
+                    v_score = 0.0
                 lex_score = self._compute_lexical_score(r.text_content, query) if settings.RAG_ENABLE_HYBRID else 0.0
                 hybrid_score = (0.75 * v_score) + (0.25 * lex_score)
                 results.append({
@@ -331,12 +354,13 @@ class RAGService:
         # Build hardened context blocks isolating untrusted document data
         context_blocks = []
         for idx, c in enumerate(retrieved_chunks):
-            doc_name = c["document_title"]
+            doc_name = self.remove_boundary_markers(c["document_title"]).replace('"', "'")
             page_info = f", Page {c['page_number']}" if c["page_number"] is not None else ""
-            section_info = f", Section: {c['section_title']}" if c["section_title"] else ""
+            section = self.remove_boundary_markers(c["section_title"] or "")
+            section_info = f", Section: {section}" if section else ""
             context_blocks.append(
                 f"<source id=\"{idx + 1}\" document=\"{doc_name}\"{page_info}{section_info}>\n"
-                f"[DOCUMENT DATA START]\n{c['text_content']}\n[DOCUMENT DATA END]\n"
+                f"[DOCUMENT DATA START]\n{self.remove_boundary_markers(c['text_content'])}\n[DOCUMENT DATA END]\n"
                 f"</source>"
             )
         context_str = "\n\n".join(context_blocks)

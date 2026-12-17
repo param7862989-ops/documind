@@ -6,7 +6,6 @@ from contextvars import ContextVar
 from typing import Optional, Dict, Any
 
 request_id_ctx: ContextVar[Optional[str]] = ContextVar("request_id_ctx", default=None)
-user_id_ctx: ContextVar[Optional[str]] = ContextVar("user_id_ctx", default=None)
 
 
 class StructuredJsonFormatter(logging.Formatter):
@@ -29,10 +28,6 @@ class StructuredJsonFormatter(logging.Formatter):
         if req_id:
             log_obj["request_id"] = req_id
 
-        uid = user_id_ctx.get()
-        if uid:
-            log_obj["user_id"] = uid
-
         # Extract extra structured attributes attached to record
         for key, val in record.__dict__.items():
             if key not in (
@@ -41,7 +36,7 @@ class StructuredJsonFormatter(logging.Formatter):
                 "message", "msg", "name", "pathname", "process", "processName",
                 "relativeCreated", "stack_info", "thread", "threadName"
             ):
-                if any(sens in key.lower() for sens in self.SENSITIVE_KEYS):
+                if key != "token_count" and any(sens in key.lower() for sens in self.SENSITIVE_KEYS):
                     log_obj[key] = "[REDACTED]"
                 else:
                     log_obj[key] = val
@@ -52,10 +47,10 @@ class StructuredJsonFormatter(logging.Formatter):
         return json.dumps(log_obj, default=str)
 
 
-def setup_logging(environment: str = "development") -> None:
+def setup_logging(environment: str = "development", level: str = "INFO") -> None:
     """Configures application-wide logging based on environment."""
     root_logger = logging.getLogger()
-    root_logger.setLevel(logging.INFO)
+    root_logger.setLevel(level.strip().upper())
 
     # Clear existing handlers
     root_logger.handlers.clear()

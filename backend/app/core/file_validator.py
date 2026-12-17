@@ -149,5 +149,6 @@ async def validate_uploaded_file(
             detail=f"Invalid file content: The uploaded file's binary signature does not match claimed '{ext}' extension."
         )
 
+    safe_filename = safe_filename[:-len(ext)][:255 - len(ext)] + ext  # database column limit
     file_type = ext.lstrip(".")
     return content_bytes, safe_filename, file_type, content_hash

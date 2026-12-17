@@ -208,7 +208,7 @@ def get_document_status(
 @router.get("/{document_id}/chunks", response_model=List[DocumentChunkResponse])
 def get_document_chunks(
     document_id: str,
-    limit: int = 50,
+    limit: int = Query(default=50, ge=1, le=500),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):

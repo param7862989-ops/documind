@@ -16,7 +16,7 @@ from app.api.v1.router import api_router
 from app.services.ingestion import ingestion_pipeline
 
 # Initialize application logging
-setup_logging(settings.ENVIRONMENT)
+setup_logging(settings.ENVIRONMENT, settings.LOG_LEVEL)
 logger = logging.getLogger("documind.app")
 
 
@@ -51,6 +51,14 @@ app = FastAPI(
 
 # Added first so it sits closest to the routes and its 413 passes through the middleware below.
 app.add_middleware(BodySizeLimitMiddleware, upload_path=f"{settings.API_V1_STR}/documents/upload")
+
+
+def internal_error_response(exc: Exception) -> JSONResponse:
+    if settings.ENVIRONMENT == "production":
+        detail = "An internal server error occurred. Please contact support if the issue persists."
+    else:
+        detail = f"Internal Server Error: {exc}"
+    return JSONResponse(status_code=500, content={"detail": detail})
 
 
 # Request ID and Structured Logging Middleware
@@ -96,7 +104,11 @@ async def logging_and_request_id_middleware(request: Request, call_next):
                 "exception_type": type(exc).__name__,
             }
         )
-        raise exc
+        # Answer here and not in the handler below, which runs outside the CORS middleware:
+        # browsers hide responses without CORS headers from the frontend.
+        response = internal_error_response(exc)
+        response.headers["X-Request-ID"] = req_id
+        return response
     finally:
         request_id_ctx.reset(token)
 
@@ -117,15 +129,7 @@ async def add_security_headers(request: Request, call_next):
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
     logger.exception("Global exception handler caught: %s", exc)
-    if settings.ENVIRONMENT.lower() == "production":
-        return JSONResponse(
-            status_code=500,
-            content={"detail": "An internal server error occurred. Please contact support if the issue persists."}
-        )
-    return JSONResponse(
-        status_code=500,
-        content={"detail": f"Internal Server Error: {str(exc)}"}
-    )
+    return internal_error_response(exc)
 
 
 # Set all CORS enabled origins

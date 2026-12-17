@@ -32,7 +32,7 @@ def main():
     print("=" * 65)
 
     api_key = os.environ.get("GEMINI_API_KEY") or settings.GEMINI_API_KEY
-    model = os.environ.get("GEMINI_MODEL") or settings.GEMINI_MODEL or "gemini-2.5-flash"
+    model = os.environ.get("GEMINI_MODEL") or settings.GEMINI_MODEL
     emb_model = os.environ.get("GEMINI_EMBEDDING_MODEL") or settings.GEMINI_EMBEDDING_MODEL or "gemini-embedding-2"
     expected_dim = settings.EMBEDDING_DIMENSION or 1536
 

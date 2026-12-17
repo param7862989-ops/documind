@@ -2,7 +2,7 @@ import os
 import pytest
 from unittest.mock import MagicMock, patch
 
-from app.config import Settings
+from app.config import Settings, settings
 from app.services.llm import (
     BaseLLMProvider,
     GeminiLLMProvider,
@@ -24,18 +24,13 @@ from app.services.rag import rag_service
 # 1. Configuration & Provider Selection Tests
 # =========================================================================
 
-def test_gemini_settings_defaults():
+def test_gemini_settings_defaults(monkeypatch):
     """Verify Gemini configuration defaults are properly defined."""
-    s = Settings(
-        ENVIRONMENT="development",
-        AI_PROVIDER="gemini",
-        GEMINI_MODEL="gemini-2.5-flash",
-        GEMINI_EMBEDDING_MODEL="gemini-embedding-2",
-        EMBEDDING_PROVIDER="gemini",
-        EMBEDDING_DIMENSION=1536,
-    )
+    for name in ("AI_PROVIDER", "EMBEDDING_PROVIDER"):  # set by conftest.py
+        monkeypatch.delenv(name)
+    s = Settings(_env_file=None)
     assert s.AI_PROVIDER == "gemini"
-    assert s.GEMINI_MODEL == "gemini-2.5-flash"
+    assert s.GEMINI_MODEL == "gemini-3.5-flash-lite"
     assert s.GEMINI_EMBEDDING_MODEL == "gemini-embedding-2"
     assert s.EMBEDDING_PROVIDER == "gemini"
     assert s.EMBEDDING_DIMENSION == 1536
@@ -68,10 +63,10 @@ def test_provider_selection_factory():
     # Gemini selection
     with patch("app.services.llm.settings.AI_PROVIDER", "gemini"), \
          patch("app.services.llm.settings.GEMINI_API_KEY", "test-gemini-key-12345"), \
-         patch("app.services.llm.settings.GEMINI_MODEL", "gemini-2.5-flash"):
+         patch("app.services.llm.settings.GEMINI_MODEL", "gemini-3.5-flash-lite"):
         provider = get_llm_provider()
         assert isinstance(provider, GeminiLLMProvider)
-        assert provider.get_model_name() == "gemini-2.5-flash"
+        assert provider.get_model_name() == "gemini-3.5-flash-lite"
 
     # OpenAI selection
     with patch("app.services.llm.settings.AI_PROVIDER", "openai"), \
@@ -191,7 +186,7 @@ def test_gemini_query_embedding_mock_call():
 
 def test_gemini_llm_missing_api_key_raises_error():
     """Verify GeminiLLMProvider raises clear RuntimeError when API key is missing."""
-    provider = GeminiLLMProvider(api_key="", model="gemini-2.5-flash")
+    provider = GeminiLLMProvider(api_key="", model="gemini-3.5-flash-lite")
     with pytest.raises(RuntimeError, match="GEMINI_API_KEY is missing or invalid"):
         provider.generate_answer(
             system_prompt="System prompt",
@@ -202,7 +197,7 @@ def test_gemini_llm_missing_api_key_raises_error():
 def test_gemini_llm_generation_mock_call():
     """Verify GeminiLLMProvider passes system instruction, history, and prompt to google-genai."""
     mock_response = MagicMock()
-    mock_response.text = "Grounded answer from Gemini 2.5 [Document, Page 1]"
+    mock_response.text = "Grounded answer from Gemini [Document, Page 1]"
     mock_response.usage_metadata.total_token_count = 142
 
     mock_client = MagicMock()
@@ -211,7 +206,7 @@ def test_gemini_llm_generation_mock_call():
     with patch("google.genai.Client", return_value=mock_client):
         provider = GeminiLLMProvider(
             api_key="valid-mock-gemini-key",
-            model="gemini-2.5-flash",
+            model="gemini-3.5-flash-lite",
         )
 
         history = [
@@ -226,16 +221,16 @@ def test_gemini_llm_generation_mock_call():
             temperature=0.1,
         )
 
-        assert result["answer"] == "Grounded answer from Gemini 2.5 [Document, Page 1]"
-        assert result["model"] == "gemini-2.5-flash"
+        assert result["answer"] == "Grounded answer from Gemini [Document, Page 1]"
+        assert result["model"] == "gemini-3.5-flash-lite"
         assert result["token_count"] == 142
         assert result["latency_ms"] >= 0.0
 
         mock_client.models.generate_content.assert_called_once()
         call_kwargs = mock_client.models.generate_content.call_args.kwargs
-        assert call_kwargs["model"] == "gemini-2.5-flash"
+        assert call_kwargs["model"] == "gemini-3.5-flash-lite"
         assert call_kwargs["config"].system_instruction == "You are a strict document analysis assistant."
-        assert call_kwargs["config"].temperature == 0.1
+        assert call_kwargs["config"].temperature is None  # deprecated by Google
         assert len(call_kwargs["contents"]) == 3  # 2 history messages + 1 user prompt
 
 
@@ -247,7 +242,7 @@ def test_gemini_llm_api_failure_raises_error():
     with patch("google.genai.Client", return_value=mock_client):
         provider = GeminiLLMProvider(
             api_key="valid-mock-gemini-key",
-            model="gemini-2.5-flash",
+            model="gemini-3.5-flash-lite",
         )
 
         with pytest.raises(RuntimeError, match="Gemini API generation error"):
@@ -293,7 +288,7 @@ def test_rag_service_with_gemini_provider():
         assert "Section 4" in res["answer"]
         assert len(res["citations"]) == 1
         assert res["citations"][0].document_title == "AlphaCorp_MSA"
-        assert res["model"] == "gemini-2.5-flash"
+        assert res["model"] == settings.GEMINI_MODEL
 
 
 # =========================================================================

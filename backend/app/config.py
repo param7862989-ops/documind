@@ -47,7 +47,7 @@ class Settings(BaseSettings):
 
     # Google Gemini Configuration
     GEMINI_API_KEY: str = ""
-    GEMINI_MODEL: str = "gemini-2.5-flash"
+    GEMINI_MODEL: str = "gemini-3.5-flash-lite"
     GEMINI_EMBEDDING_MODEL: str = "gemini-embedding-2"
 
     # OpenAI Configuration (Retained for backward compatibility)
@@ -63,7 +63,6 @@ class Settings(BaseSettings):
     RAG_TOP_K: int = 6
     RAG_SIMILARITY_THRESHOLD: float = 0.20
     RAG_ENABLE_HYBRID: bool = True
-    RAG_ENABLE_RERANKING: bool = True
     AI_QUOTA_PER_USER_DAILY: int = 200
     LOG_LEVEL: str = "INFO"
 

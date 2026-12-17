@@ -50,6 +50,7 @@ class AIUsageService:
         logger.info(
             "AI operation completed: usage=%s model=%s tokens=%d latency=%.1fms",
             usage_id, model, tokens, result.get("latency_ms", 0.0),
+            extra={"usage_id": usage_id, "model": model, "token_count": tokens, "latency_ms": result.get("latency_ms", 0.0)},
         )
 
     def get_system_metrics(self, db: Session) -> Dict[str, Any]:

@@ -26,7 +26,7 @@ This guide provides exact, step-by-step instructions for deploying the **DocuMin
               ▼                           ▼
 ┌───────────────────────────┐ ┌──────────────────────────┐ ┌──────────────────────────┐
 │   Managed PostgreSQL 16   │ │   Cloud Object Storage   │ │   Google Gemini AI API   │
-│      with pgvector        │ │ (AWS S3 / Cloudflare R2) │ │ (gemini-2.5-flash /      │
+│      with pgvector        │ │ (AWS S3 / Cloudflare R2) │ │ (gemini-3.5-flash-lite / │
 │   (Supabase / Neon / RDS) │ │  - Zero Local Disk Dep   │ │  gemini-embedding-2     │
 │  - 1536-dim HNSW indexing │ │  - Persistent Storage    │ │  1536-dim dense vectors) │
 └───────────────────────────┘ └──────────────────────────┘ └──────────────────────────┘
@@ -66,7 +66,7 @@ Set the following environment variables in your cloud backend service (Render, R
 | `S3_ENDPOINT_URL` | Optional | Custom S3 URL (for Cloudflare R2) | `https://<account_id>.r2.cloudflarestorage.com` |
 | `AI_PROVIDER` | Yes | Primary AI provider | `gemini` |
 | `GEMINI_API_KEY` | Yes | Google Gemini API Key | `AIza...` |
-| `GEMINI_MODEL` | No | Gemini text model | `gemini-2.5-flash` |
+| `GEMINI_MODEL` | No | Gemini text model | `gemini-3.5-flash-lite` |
 | `GEMINI_EMBEDDING_MODEL` | No | Gemini embedding model | `gemini-embedding-2` |
 | `EMBEDDING_PROVIDER` | No | Embedding provider | `gemini` |
 | `EMBEDDING_MODEL` | No | Active embedding model | `gemini-embedding-2` |
@@ -85,12 +85,12 @@ Set the following environment variables in your cloud backend service (Render, R
 
 ### Step 5: Configure Google Gemini API (Primary Provider)
 1. Obtain an API key from [Google AI Studio](https://aistudio.google.com/).
-2. Confirm the account has access to Gemini generation (`gemini-2.5-flash`) and dense embeddings (`gemini-embedding-2` with 1536-dimensional vectors).
+2. Confirm the account has access to Gemini generation (`gemini-3.5-flash-lite`) and dense embeddings (`gemini-embedding-2` with 1536-dimensional vectors).
 3. Set `GEMINI_API_KEY` in your backend cloud environment.
 
 ### Step 6: Deploy Backend Container (Render / ECS / Cloud Run)
 1. Connect your GitHub repository: `https://github.com/param7862989-ops/documind.git`
-2. Build target: `backend/Dockerfile` (Multi-stage Python 3.11-slim with `poppler-utils` and `tesseract-ocr`).
+2. Build target: `backend/Dockerfile` (Python 3.11-slim with `poppler-utils` and `tesseract-ocr`).
 3. Port: `8000`.
 4. Deploy the service and note the live URL: `https://api.yourdomain.com` (or `https://documind-backend.onrender.com`).
 
@@ -128,25 +128,34 @@ BACKEND_CORS_ORIGINS=https://documind.vercel.app
 - **Liveness Probe**: `GET https://documind-backend.onrender.com/health` -> `{"status": "healthy", "service": "DocuMind API", "version": "1.0.0"}`
 - **Readiness Probe**: `GET https://documind-backend.onrender.com/health/ready` -> `{"status": "ready", "database": "connected"}`
 
-### Step 12: Verify User Registration and Login
+### Step 12: Check the Rate Limiter's View of Client Addresses
+`TRUSTED_PROXY_COUNT` depends on your host, so test it once with 25 failed logins, each with a different forged address:
+```bash
+for i in $(seq 25); do curl -s -o /dev/null -w "%{http_code} " -X POST https://documind-backend.onrender.com/api/v1/auth/login \
+  -H "Content-Type: application/json" -H "X-Forwarded-For: 10.9.8.$i" -d '{"email":"nobody@example.com","password":"wrong"}'; done
+```
+- The last five answers must be `429`. If all are `401`, callers can fake their address: lower the number.
+- Within the same minute, sign in from another network (for example a phone on mobile data). If that also gives `429`, everyone shares one limit: raise the number by one and test again.
+
+### Step 13: Verify User Registration and Login
 1. Open `https://documind.vercel.app/register` and create an account.
 2. Login at `https://documind.vercel.app/login` and verify redirection to `/dashboard`.
 3. Check browser developer tools to verify JWT token storage and authenticated header propagation.
 
-### Step 13: Verify Document Upload
+### Step 14: Verify Document Upload
 1. In the dashboard, drag-and-drop or upload a PDF, DOCX, TXT, or Image file.
 2. Verify that magic-byte validation passes and the file is uploaded to cloud object storage.
 
-### Step 14: Verify Document Ingestion Lifecycle
-1. Observe the document status transition: `UPLOADING` ➔ `PROCESSING` ➔ `READY`.
+### Step 15: Verify Document Ingestion Lifecycle
+1. Observe the document status transition: `QUEUED` ➔ `PROCESSING` ➔ `READY`.
 2. Inspect document metadata, page count, and chunk count in the UI.
 
-### Step 15: Verify Grounded RAG & Citations
+### Step 16: Verify Grounded RAG & Citations
 1. Ask a specific factual question about the uploaded document in the chat interface.
 2. Verify Google Gemini generates a strictly grounded answer with inline citations `[Document Name, Page X]`.
 3. Click a citation badge to open the citation modal and inspect the verbatim excerpt.
 
-### Step 16: Verify Multi-Document Comparison & Cross-Tenant Security
+### Step 17: Verify Multi-Document Comparison & Cross-Tenant Security
 1. Upload a second document.
 2. Select both documents and submit a comparison query.
 3. Verify the formatted Markdown comparison matrix renders.
