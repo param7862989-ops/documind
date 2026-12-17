@@ -217,7 +217,7 @@ class DeterministicFallbackLLMProvider(BaseLLMProvider):
     Does NOT fabricate external facts; formats citations and evidence from provided context blocks.
     """
 
-    def __init__(self, model_name: str = "grounded-deterministic-engine"):
+    def __init__(self, model_name: str = "offline-fallback"):
         self.model_name = model_name
 
     def get_model_name(self) -> str:
@@ -247,7 +247,9 @@ class DeterministicFallbackLLMProvider(BaseLLMProvider):
             
             page_info = f", Page {page_num}" if page_num else ""
             section_info = f", Section: {section}" if section else ""
-            excerpt = body[:280] + ("..." if len(body) > 280 else "")
+            from app.services.rag import rag_service
+            question = user_prompt.rsplit("USER QUESTION:\n", 1)[-1]
+            excerpt = rag_service._extract_best_excerpt(body, question)
 
             answer = (
                 f"Based on **{doc_name}**{page_info}{section_info}:\n\n"

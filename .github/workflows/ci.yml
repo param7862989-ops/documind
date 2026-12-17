@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [ main ]
 
+# Naming the shell turns on pipefail. Without it, "pytest | tee" reports success when tests fail.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   backend-verification:
     runs-on: ubuntu-latest
@@ -70,11 +75,7 @@ jobs:
 
       - name: Run Complete Backend Pytest Suite against PostgreSQL + pgvector
         env:
-          DATABASE_URL: postgresql://postgres:postgrespassword@localhost:5432/documind
-          SECRET_KEY: ci_test_jwt_secret_key_32_characters_long_random
-          STORAGE_PROVIDER: local
-          ENVIRONMENT: test
-          OPENAI_API_KEY: ""
+          TEST_DATABASE_URL: postgresql://postgres:postgrespassword@localhost:5432/documind
         run: |
           cd backend
           pytest tests/ -v --tb=short 2>&1 | tee pytest_output.log
