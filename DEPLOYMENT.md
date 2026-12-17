@@ -11,7 +11,7 @@ This guide provides exact, step-by-step instructions for deploying the **DocuMin
             │ HTTPS
             ▼
 ┌────────────────────────────────────────────────────────┐
-│     Cloud Frontend: Next.js 14 Standalone / Vercel     │
+│     Cloud Frontend: Next.js 15 Standalone / Vercel     │
 │        (Configured via NEXT_PUBLIC_API_URL)            │
 └───────────────────────────┬────────────────────────────┘
                             │ REST API + Bearer JWT

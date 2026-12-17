@@ -68,5 +68,4 @@ def setup_logging(environment: str = "development", level: str = "INFO") -> None
     root_logger.addHandler(handler)
     # Suppress verbose third-party loggers
     logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
-    logging.getLogger("passlib").setLevel(logging.WARNING)
     logging.getLogger("botocore").setLevel(logging.WARNING)

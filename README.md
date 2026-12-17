@@ -12,7 +12,7 @@ DocuMind is an enterprise-ready, independently deployable AI Document Intelligen
                                          ▼
                      ┌───────────────────────────────────────┐
                      │          Next.js Frontend UI          │
-                     │  (Next.js 14, TypeScript, Tailwind)   │
+                     │  (Next.js 15, TypeScript, Tailwind)   │
                      └───────────────────┬───────────────────┘
                                          │ REST API + Bearer JWT
                                          ▼
@@ -75,7 +75,7 @@ DocuMind is an enterprise-ready, independently deployable AI Document Intelligen
 
 | Layer | Technologies |
 | :--- | :--- |
-| **Frontend** | Next.js 14 (App Router), React 18, TypeScript, Tailwind CSS, Lucide Icons, Vitest |
+| **Frontend** | Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, Lucide Icons, Vitest |
 | **Backend** | Python 3.11+, FastAPI, Pydantic v2, SQLAlchemy 2.0, Alembic, Uvicorn |
 | **Database** | PostgreSQL 16 with `pgvector` (HNSW indexing) / SQLite for local offline testing |
 | **Storage** | S3-Compatible Cloud Object Storage (AWS S3, Cloudflare R2, MinIO, Local Disk) |
@@ -176,6 +176,7 @@ python scripts/verify_gemini.py
 cd backend
 pytest tests/ -v
 ```
+- Dependency versions are pinned in `requirements.txt`, which is generated from `requirements.in`.
 - Uses a throwaway SQLite database and no API keys. To test against PostgreSQL, run `alembic upgrade head` on an empty database and set `TEST_DATABASE_URL`. The suite verifies:
   - Google Gemini LLM & 1536-dimensional Embedding Provider Suite
   - Authentication, Registration, and JWT Security
