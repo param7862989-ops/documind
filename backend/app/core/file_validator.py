@@ -8,7 +8,6 @@ from fastapi import HTTPException, UploadFile, status
 ALLOWED_EXTENSIONS: Set[str] = {
     ".pdf",
     ".docx",
-    ".doc",
     ".txt",
     ".md",
     ".png",
@@ -54,10 +53,6 @@ def verify_magic_bytes(header: bytes, ext: str, full_content: bytes) -> bool:
                 )
         except Exception:
             return False
-
-    elif ext == ".doc":
-        # Legacy Word OLE Compound Document or ZIP
-        return header.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1") or header.startswith(b"PK\x03\x04")
 
     elif ext == ".png":
         return header.startswith(b"\x89PNG\r\n\x1a\n")

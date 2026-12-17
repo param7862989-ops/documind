@@ -99,6 +99,11 @@ The Docker image runs `alembic upgrade head` every time it starts, before the AP
 alembic upgrade head
 ```
 
+After an upgrade that changes text extraction, chunking or the embedding model, rebuild the documents that are already stored. This calls the embedding provider for every document:
+```bash
+python scripts/reprocess_documents.py
+```
+
 ### Step 8: Configure Frontend API URL
 In your frontend hosting platform (Vercel / Cloudflare Pages / Netlify):
 ```env

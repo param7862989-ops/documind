@@ -8,7 +8,7 @@ interface UploadZoneProps {
   className?: string;
 }
 
-const ALLOWED_EXTENSIONS = [".pdf", ".docx", ".doc", ".txt", ".md", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff"];
+const ALLOWED_EXTENSIONS = [".pdf", ".docx", ".txt", ".md", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff"];
 const MAX_SIZE_MB = 50;
 
 export function UploadZone({

@@ -59,12 +59,13 @@ class IngestionPipeline:
             )
 
             if not chunk_dicts:
-                # Document has no extractable text
-                doc.status = DocumentStatus.READY
+                # Say so: a READY document that can never be found looks like a broken search.
+                db.query(DocumentChunk).filter(DocumentChunk.document_id == doc.id).delete()
+                doc.status = DocumentStatus.FAILED
                 doc.chunk_count = 0
-                doc.error_message = None
+                doc.error_message = "No readable text was found in this document."
                 db.commit()
-                logger.info("Document %s (%s) processed with 0 chunks.", doc.title, doc.id)
+                logger.info("Document %s (%s) has no readable text.", doc.title, doc.id)
                 return
 
             # Batch compute vector embeddings

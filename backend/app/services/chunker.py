@@ -1,5 +1,8 @@
 import re
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Iterator, Optional
+
+# Where a long paragraph may be cut, best first: sentence end, line end, Chinese/Japanese stop, space.
+BREAKS = [re.compile(p) for p in (r"(?<=[.!?])\s+", r"\n", r"[。！？；]", r"\s+")]
 
 
 class DocumentChunker:
@@ -18,7 +21,6 @@ class DocumentChunker:
         Preserves exact page_number, section_title, chunk_index, and parent metadata.
         """
         chunks = []
-        global_chunk_idx = 0
 
         for item in pages_data:
             page_num = item.get("page_number")
@@ -32,75 +34,71 @@ class DocumentChunker:
             # Split by double newline into paragraphs
             paragraphs = [p.strip() for p in raw_text.split("\n\n") if p.strip()]
             current_chunk_text = ""
-            current_section = section_title
+            # Every section with text in the current chunk, so its label is never wrong.
+            sections = [section_title] if section_title else []
 
-            for para in paragraphs:
-                # Detect sub-heading if para is short and not ending with punctuation
-                if len(para) < 70 and not para.endswith((".", ":", ";", ",", "?", "!")):
-                    current_section = para
-
-                # If paragraph itself is longer than chunk_size, split by sentences
-                if len(para) > self.chunk_size:
-                    sentences = re.split(r"(?<=[.!?])\s+", para)
-                    for sent in sentences:
-                        sent = sent.strip()
-                        if not sent:
-                            continue
-                        if len(current_chunk_text) + len(sent) + 1 <= self.chunk_size:
-                            current_chunk_text = f"{current_chunk_text} {sent}".strip()
-                        else:
-                            if current_chunk_text:
-                                chunks.append(self._create_chunk(
-                                    document_id=document_id,
-                                    chunk_index=global_chunk_idx,
-                                    page_number=page_num,
-                                    section_title=current_section,
-                                    text_content=current_chunk_text,
-                                    extra_meta=item_meta,
-                                ))
-                                global_chunk_idx += 1
-
-                                # Retain overlap
-                                overlap = current_chunk_text[-self.chunk_overlap:] if len(current_chunk_text) > self.chunk_overlap else current_chunk_text
-                                current_chunk_text = f"{overlap} {sent}".strip()
-                            else:
-                                current_chunk_text = sent
-                    continue
-
-                if len(current_chunk_text) + len(para) + 2 <= self.chunk_size:
-                    current_chunk_text = f"{current_chunk_text}\n\n{para}".strip()
-                else:
-                    if current_chunk_text:
-                        chunks.append(self._create_chunk(
-                            document_id=document_id,
-                            chunk_index=global_chunk_idx,
-                            page_number=page_num,
-                            section_title=current_section,
-                            text_content=current_chunk_text,
-                            extra_meta=item_meta,
-                        ))
-                        global_chunk_idx += 1
-
-                        if self.chunk_overlap > 0 and len(current_chunk_text) > self.chunk_overlap:
-                            overlap = current_chunk_text[-self.chunk_overlap:]
-                            current_chunk_text = f"{overlap}\n\n{para}".strip()
-                        else:
-                            current_chunk_text = para
-                    else:
-                        current_chunk_text = para
-
-            if current_chunk_text:
+            def emit():
                 chunks.append(self._create_chunk(
                     document_id=document_id,
-                    chunk_index=global_chunk_idx,
+                    chunk_index=len(chunks),
                     page_number=page_num,
-                    section_title=current_section,
+                    section_title=" / ".join(dict.fromkeys(sections))[:255] or None,
                     text_content=current_chunk_text,
                     extra_meta=item_meta,
                 ))
-                global_chunk_idx += 1
+
+            for i, para in enumerate(paragraphs):
+                # A heading is a short line without end punctuation that is followed by body text.
+                is_heading = (
+                    not section_title
+                    and self._looks_like_heading(para)
+                    and i + 1 < len(paragraphs)
+                    and not self._looks_like_heading(paragraphs[i + 1])
+                )
+                # Keep a heading in the same chunk as the text below it.
+                following = min(len(paragraphs[i + 1]), self.chunk_size // 2) if is_heading else 0
+                separator = "\n\n"
+                for piece in self._split_long(para):
+                    if current_chunk_text and len(current_chunk_text) + len(piece) + following + 2 > self.chunk_size:
+                        emit()
+                        # Repeat the end of the last chunk for context, except when a new section starts.
+                        if is_heading or not 0 < self.chunk_overlap < len(current_chunk_text):
+                            current_chunk_text = ""
+                        else:
+                            current_chunk_text = current_chunk_text[-self.chunk_overlap:]
+                        sections = [] if is_heading else sections[-1:]
+                    if is_heading:
+                        sections.append(para)
+                    current_chunk_text = f"{current_chunk_text}{separator}{piece}".strip()
+                    separator = " "
+
+            if current_chunk_text:
+                emit()
 
         return chunks
+
+    @staticmethod
+    def _looks_like_heading(para: str) -> bool:
+        return len(para) < 70 and not para.endswith((".", ":", ";", ",", "?", "!"))
+
+    def _split_long(self, para: str) -> Iterator[str]:
+        """Cuts a paragraph above chunk_size into pieces, at the most natural break in reach."""
+        if len(para) <= self.chunk_size:
+            yield para
+            return
+        limit = self.chunk_size - self.chunk_overlap - 2  # room for the repeated text and a separator
+        start = 0
+        while len(para) - start > limit:
+            window = para[start:start + limit]
+            cut = limit
+            for pattern in BREAKS:
+                ends = [m.end() for m in pattern.finditer(window)]
+                if ends and ends[-1] > limit // 2:
+                    cut = ends[-1]
+                    break
+            yield window[:cut].strip()
+            start += cut
+        yield para[start:].strip()
 
     def _create_chunk(
         self,

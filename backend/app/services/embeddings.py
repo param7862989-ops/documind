@@ -7,6 +7,8 @@ from app.config import settings
 
 logger = logging.getLogger(__name__)
 
+EMBEDDING_BATCH_SIZE = 100  # one request with every chunk of a large document can exceed provider limits
+
 
 class BaseEmbeddingProvider(ABC):
     """Abstract interface for dense vector embedding generators."""
@@ -218,7 +220,10 @@ class EmbeddingService:
             self.provider = LocalSemanticEmbeddingProvider(dimension=settings.EMBEDDING_DIMENSION)
 
     def get_embeddings(self, texts: List[str]) -> List[List[float]]:
-        return self.provider.get_embeddings(texts)
+        vectors = []
+        for i in range(0, len(texts), EMBEDDING_BATCH_SIZE):
+            vectors.extend(self.provider.get_embeddings(texts[i:i + EMBEDDING_BATCH_SIZE]))
+        return vectors
 
     def get_query_embedding(self, query: str) -> List[float]:
         res = self.get_embeddings([query])

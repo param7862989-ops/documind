@@ -74,6 +74,15 @@ describe("document status", () => {
     expect(screen.getByText("Ready")).toBeInTheDocument();
   });
 
+  it("says why a document failed", async () => {
+    mocked.getDocumentsList.mockResolvedValue([
+      doc("scan", "FAILED", { error_message: "No readable text was found in this document." }),
+    ]);
+    await openDashboard();
+    fireEvent.click(screen.getByText(/Manage Docs/));
+    expect(screen.getByText("No readable text was found in this document.")).toBeInTheDocument();
+  });
+
   it("does not bring back a document deleted while a status check was running", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     mocked.getDocumentsList.mockResolvedValue([doc("gone", "PROCESSING"), doc("kept", "PROCESSING")]);

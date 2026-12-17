@@ -1,7 +1,10 @@
 import io
+import logging
 import os
 from typing import List, Dict, Any, Tuple, Optional
 from app.services.text_cleaner import clean_text
+
+logger = logging.getLogger(__name__)
 
 
 class DocumentExtractor:
@@ -49,8 +52,8 @@ class DocumentExtractor:
                             ocr_cleaned = clean_text(ocr_raw)
                             if len(ocr_cleaned) > len(cleaned):
                                 cleaned = ocr_cleaned
-                        except Exception:
-                            pass
+                        except Exception as e:
+                            logger.warning("OCR failed on PDF page %d: %s", idx + 1, e)
 
                     pages.append({
                         "page_number": idx + 1,
@@ -59,9 +62,10 @@ class DocumentExtractor:
                         "metadata": {"page": idx + 1, "format": "pdf"}
                     })
                 return pages, total_pages
-        except Exception:
-            # Fallback to pypdf
+        except Exception as e:
+            logger.warning("pdfplumber failed, reading the PDF with pypdf instead: %s", e)
             import pypdf
+            pages = []
             reader = pypdf.PdfReader(io.BytesIO(file_bytes))
             total_pages = len(reader.pages)
             for idx, page in enumerate(reader.pages):
@@ -79,8 +83,23 @@ class DocumentExtractor:
         import docx
         doc = docx.Document(io.BytesIO(file_bytes))
         sections_data: List[Dict[str, Any]] = []
-        current_section_title = None
-        current_section_paragraphs = []
+        section_title = None
+        section_lines: List[str] = []
+        has_body = False
+
+        def close_section():
+            section_text = clean_text("\n\n".join(section_lines))
+            if section_text:
+                sections_data.append({
+                    "page_number": None,
+                    "section_title": section_title,
+                    "text": section_text,
+                    "metadata": {
+                        "format": "docx",
+                        "structure": "section",
+                        "section": section_title,
+                    }
+                })
 
         for para in doc.paragraphs:
             p_text = para.text.strip()
@@ -88,48 +107,25 @@ class DocumentExtractor:
                 continue
 
             style_name = para.style.name.lower() if para.style else ""
-            is_heading = "heading" in style_name or (len(p_text) < 80 and not p_text.endswith("."))
-
+            is_heading = style_name.startswith(("heading", "title"))
+            # A heading directly after another heading stays in the same section.
+            if is_heading and has_body:
+                close_section()
+                section_lines, has_body = [], False
             if is_heading:
-                if current_section_paragraphs:
-                    section_body = clean_text("\n\n".join(current_section_paragraphs))
-                    if section_body:
-                        sections_data.append({
-                            "page_number": None,
-                            "section_title": current_section_title,
-                            "text": section_body,
-                            "metadata": {
-                                "format": "docx",
-                                "structure": "section",
-                                "section": current_section_title,
-                            }
-                        })
-                    current_section_paragraphs = []
-                current_section_title = p_text
+                section_title = p_text[:255]  # column limit, the full heading stays in the text
             else:
-                current_section_paragraphs.append(p_text)
-
-        # Append remaining paragraphs
-        if current_section_paragraphs:
-            section_body = clean_text("\n\n".join(current_section_paragraphs))
-            if section_body:
-                sections_data.append({
-                    "page_number": None,
-                    "section_title": current_section_title,
-                    "text": section_body,
-                    "metadata": {
-                        "format": "docx",
-                        "structure": "section",
-                        "section": current_section_title,
-                    }
-                })
+                has_body = True
+            section_lines.append(p_text)
+        close_section()
 
         # Extract Tables formatted as structured Markdown tables
         for t_idx, table in enumerate(doc.tables):
             table_rows = []
             for row in table.rows:
-                row_cells = [cell.text.strip().replace("\n", " ") for cell in row.cells if cell.text.strip()]
-                if row_cells:
+                # Keep empty cells, otherwise later values move into the wrong column.
+                row_cells = [cell.text.strip().replace("\n", " ") for cell in row.cells]
+                if any(row_cells):
                     table_rows.append(" | ".join(row_cells))
             if table_rows:
                 table_md = "\n".join(f"| {r} |" for r in table_rows)
@@ -143,16 +139,6 @@ class DocumentExtractor:
                         "table_index": t_idx + 1,
                     }
                 })
-
-        if not sections_data:
-            # Fallback for plain docx without distinct headings
-            full_text = clean_text("\n\n".join(p.text for p in doc.paragraphs if p.text.strip()))
-            sections_data = [{
-                "page_number": None,
-                "section_title": None,
-                "text": full_text,
-                "metadata": {"format": "docx", "structure": "document"}
-            }]
 
         return sections_data, len(sections_data)
 
@@ -184,14 +170,8 @@ class DocumentExtractor:
         if img.mode not in ("L", "RGB"):
             img = img.convert("RGB")
 
-        try:
-            import pytesseract
-            raw_text = pytesseract.image_to_string(img)
-            text = clean_text(raw_text)
-            if not text:
-                text = f"[No readable text detected in image '{filename}']"
-        except Exception as e:
-            text = f"[OCR processing could not read image '{filename}': {e}]"
+        import pytesseract
+        text = clean_text(pytesseract.image_to_string(img))
 
         return [{
             "page_number": 1,

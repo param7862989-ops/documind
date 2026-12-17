@@ -95,6 +95,10 @@ export function DocumentCard({
             <span>·</span>
             <span>{formattedDate}</span>
           </div>
+
+          {document.status === "FAILED" && document.error_message && (
+            <p className="mt-1 text-[11px] text-rose-700">{document.error_message}</p>
+          )}
         </div>
       </div>
 
