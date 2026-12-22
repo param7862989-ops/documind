@@ -74,7 +74,7 @@ Set the following environment variables in your cloud backend service (Render, R
 | `AI_QUOTA_PER_USER_DAILY`| No | Max AI operations/user/day (questions, comparisons, uploads and retries) | `200` |
 | `AI_TIMEOUT_SECONDS` | No | How long to wait for the AI provider, per attempt | `60` |
 | `RATE_LIMITING_ENABLED` | No | Enable sliding window limits | `true` |
-| `TRUSTED_PROXY_COUNT` | No | Proxies in front of the app that append to `X-Forwarded-For`. `0` if the app is reachable directly. Too low groups users together; too high lets callers fake their address | `1` |
+| `TRUSTED_PROXY_COUNT` | No | Proxies in front of the app that append to `X-Forwarded-For`. `0` if the app is reachable directly. Too low groups users together; too high lets callers fake their address. See Step 12 | `3` on Render |
 
 *(Optional Alternative: To use OpenAI instead of Google Gemini, set `AI_PROVIDER=openai`, `EMBEDDING_PROVIDER=openai`, `OPENAI_API_KEY=sk-...`, `OPENAI_MODEL=gpt-4o-mini`, and `EMBEDDING_MODEL=text-embedding-3-small`).*
 
@@ -129,12 +129,15 @@ BACKEND_CORS_ORIGINS=https://documind.vercel.app
 - **Readiness Probe**: `GET https://documind-backend.onrender.com/health/ready` -> `{"status": "ready", "database": "connected"}`
 
 ### Step 12: Check the Rate Limiter's View of Client Addresses
-`TRUSTED_PROXY_COUNT` depends on your host, so test it once with 25 failed logins, each with a different forged address:
+`TRUSTED_PROXY_COUNT` depends on your host. Render needs `3` (measured in December 2026). Test it once with 25 failed logins, each with a different forged address:
 ```bash
 for i in $(seq 25); do curl -s -o /dev/null -w "%{http_code} " -X POST https://documind-backend.onrender.com/api/v1/auth/login \
   -H "Content-Type: application/json" -H "X-Forwarded-For: 10.9.8.$i" -d '{"email":"nobody@example.com","password":"wrong"}'; done
 ```
-- The last five answers must be `429`. If all are `401`, callers can fake their address: lower the number.
+- The first 20 answers must be `401` and the last five `429`.
+- If not, wait a minute and run it again without the `X-Forwarded-For` header:
+  - Now it is right: callers can fake their address. Lower the number by one.
+  - Still all `401`, or `401` and `429` mixed: the app counts changing proxy addresses. Raise the number by one.
 - Within the same minute, sign in from another network (for example a phone on mobile data). If that also gives `429`, everyone shares one limit: raise the number by one and test again.
 
 ### Step 13: Verify User Registration and Login
