@@ -17,6 +17,10 @@ import {
 } from "lucide-react";
 import { checkBackendHealth, getAuthToken, HealthCheckResponse } from "@/lib/api";
 
+// Free hosting stops an idle backend, and starting it again takes about a minute.
+const WAKE_UP_MS = 120_000;
+const RETRY_MS = 5_000;
+
 export default function Home() {
   const [backendHealth, setBackendHealth] = useState<HealthCheckResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -26,21 +30,32 @@ export default function Home() {
   useEffect(() => {
     setHasToken(!!getAuthToken());
 
+    const deadline = Date.now() + WAKE_UP_MS;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+
     async function verifyBackend() {
       try {
-        setLoading(true);
         const data = await checkBackendHealth();
+        if (cancelled) return;
         setBackendHealth(data);
-        setError(null);
+        setLoading(false);
       } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : "Unable to reach FastAPI backend";
-        setError(message);
-      } finally {
+        if (cancelled) return;
+        if (Date.now() < deadline) {
+          timer = setTimeout(verifyBackend, RETRY_MS);
+          return;
+        }
+        setError(err instanceof Error ? err.message : "Unable to reach FastAPI backend");
         setLoading(false);
       }
     }
 
     verifyBackend();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, []);
 
   const getStartedHref = hasToken ? "/dashboard" : "/login";
@@ -152,7 +167,7 @@ export default function Home() {
 
               <div className="pt-3 font-mono text-xs">
                 {loading ? (
-                  <div className="text-amber-600 animate-pulse">Connecting to FastAPI backend...</div>
+                  <div className="text-amber-600 animate-pulse">Connecting to the backend. This can take a minute if it was idle...</div>
                 ) : backendHealth ? (
                   <div className="space-y-1.5 text-[#333]">
                     <div className="flex items-center space-x-2 text-emerald-600 font-medium">
